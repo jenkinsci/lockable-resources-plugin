@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CyclicBarrier;
 import java.util.logging.Logger;
+import java.util.regex.Pattern;
 import net.sf.json.JSONObject;
 import org.jenkins.plugins.lockableresources.util.Constants;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
@@ -256,12 +257,12 @@ class LockStepTest extends LockStepTestBase {
         WorkflowRun b2 = p.scheduleBuild2(0).waitForStart();
         // Ensure that b2 reaches the lock before b3
         j.waitForMessage("[Label: label1, Quantity: 2] is not free, waiting for execution ...", b2);
-        j.waitForMessage("Found 1 available resource(s). Waiting for correct amount: 2.", b2);
+        j.waitForMessage("Found 1 available resource(s) with label [label1]. Waiting for correct amount: 2.", b2);
         isPaused(b2, 1, 1);
         WorkflowRun b3 = p.scheduleBuild2(0).waitForStart();
         // Both 2 and 3 are waiting for locking Label: label1, Quantity: 2
         j.waitForMessage("[Label: label1, Quantity: 2] is not free, waiting for execution ...", b3);
-        j.waitForMessage("Found 1 available resource(s). Waiting for correct amount: 2.", b3);
+        j.waitForMessage("Found 1 available resource(s) with label [label1]. Waiting for correct amount: 2.", b3);
         isPaused(b3, 1, 1);
 
         // Unlock Label: label1, Quantity: 2
@@ -304,7 +305,7 @@ class LockStepTest extends LockStepTestBase {
         WorkflowRun b2 = p.scheduleBuild2(0).waitForStart();
         // Ensure that b2 reaches the lock before b3
         j.waitForMessage("[Label: label1, Quantity: 2] is not free, waiting for execution ...", b2);
-        j.waitForMessage("Found 1 available resource(s). Waiting for correct amount: 2.", b2);
+        j.waitForMessage("Found 1 available resource(s) with label [label1]. Waiting for correct amount: 2.", b2);
         isPaused(b2, 1, 1);
 
         WorkflowJob p3 = j.jenkins.createProject(WorkflowJob.class, "p3");
@@ -366,7 +367,7 @@ class LockStepTest extends LockStepTestBase {
         WorkflowRun b2 = p2.scheduleBuild2(0).waitForStart();
         // Ensure that b2 reaches the lock before b3
         j.waitForMessage("[Label: label1, Quantity: 2] is not free, waiting for execution ...", b2);
-        j.waitForMessage("Found 0 available resource(s). Waiting for correct amount: 2.", b2);
+        j.waitForMessage("Found 0 available resource(s) with label [label1]. Waiting for correct amount: 2.", b2);
         isPaused(b2, 1, 1);
 
         WorkflowJob p3 = j.jenkins.createProject(WorkflowJob.class, "p3");
@@ -377,7 +378,7 @@ class LockStepTest extends LockStepTestBase {
                 echo 'Finish'""", true));
         WorkflowRun b3 = p3.scheduleBuild2(0).waitForStart();
         j.waitForMessage("[Label: label1, Quantity: 1] is not free, waiting for execution ...", b3);
-        j.waitForMessage("Found 0 available resource(s). Waiting for correct amount: 1.", b3);
+        j.waitForMessage("Found 0 available resource(s) with label [label1]. Waiting for correct amount: 1.", b3);
         isPaused(b3, 1, 1);
 
         // Unlock Label: label1
@@ -1099,6 +1100,92 @@ class LockStepTest extends LockStepTestBase {
     }
 
     @Test
+    @Issue("https://github.com/jenkinsci/lockable-resources-plugin/issues/203")
+    void lockExplainsLockedExtraResource(JenkinsRule j) throws Exception {
+        LockableResourcesManager.get().createResource("free-resource");
+        LockableResourcesManager.get().createResource("busy-resource");
+        WorkflowRun holder = holdResource(j, "busy-resource");
+
+        WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "p");
+        p.setDefinition(new CpsFlowDefinition("""
+                lock(resource: 'free-resource', extra: [[resource: 'busy-resource']]) {
+                    echo 'Inside'
+                }""", true));
+        WorkflowRun b = p.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("is not free, waiting for execution ...", b);
+        j.assertLogContains("The resource [busy-resource] is locked by build " + holder.getFullDisplayName(), b);
+        j.assertLogNotContains("The resource [free-resource]", b);
+
+        SemaphoreStep.success("hold/1", null);
+        j.assertBuildStatusSuccess(j.waitForCompletion(holder));
+        j.waitForMessage("Inside", b);
+        j.assertBuildStatusSuccess(j.waitForCompletion(b));
+    }
+
+    @Test
+    @Issue("https://github.com/jenkinsci/lockable-resources-plugin/issues/203")
+    void lockNamesLabelWithoutAvailableResources(JenkinsRule j) throws Exception {
+        LockableResourcesManager.get().createResource("free-resource");
+        LockableResourcesManager.get().createResourceWithLabel("busy-resource", "busy-label");
+        WorkflowRun holder = holdResource(j, "busy-resource");
+
+        WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "p");
+        p.setDefinition(new CpsFlowDefinition("""
+                lock(resource: 'free-resource', extra: [[label: 'busy-label', quantity: 1]]) {
+                    echo 'Inside'
+                }""", true));
+        WorkflowRun b = p.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("is not free, waiting for execution ...", b);
+        j.assertLogContains("Found 0 available resource(s) with label [busy-label]. Waiting for correct amount: 1.", b);
+
+        SemaphoreStep.success("hold/1", null);
+        j.assertBuildStatusSuccess(j.waitForCompletion(holder));
+        j.waitForMessage("Inside", b);
+        j.assertBuildStatusSuccess(j.waitForCompletion(b));
+    }
+
+    @Test
+    @Issue("https://github.com/jenkinsci/lockable-resources-plugin/issues/203")
+    void lockExplainsBlockingLabelOnce(JenkinsRule j) throws Exception {
+        LockableResourcesManager.get().createResourceWithLabel("free-resource", "free-label");
+        LockableResourcesManager.get().createResourceWithLabel("busy-resource", "busy-label");
+        WorkflowRun holder = holdResource(j, "busy-resource");
+
+        WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "p");
+        p.setDefinition(new CpsFlowDefinition("""
+                lock(label: 'free-label', quantity: 1, extra: [[label: 'busy-label', quantity: 1]]) {
+                    echo 'Inside'
+                }""", true));
+        WorkflowRun b = p.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("is not free, waiting for execution ...", b);
+        String log = JenkinsRule.getLog(b);
+        assertEquals(
+                1,
+                occurrences(
+                        log, "Found 0 available resource(s) with label [busy-label]. Waiting for correct amount: 1."),
+                log);
+        assertEquals(1, occurrences(log, "The resource [busy-resource] is locked by build"), log);
+
+        SemaphoreStep.success("hold/1", null);
+        j.assertBuildStatusSuccess(j.waitForCompletion(holder));
+        j.waitForMessage("Inside", b);
+        j.assertBuildStatusSuccess(j.waitForCompletion(b));
+    }
+
+    /** Starts a build that locks {@code resource} and keeps it until the semaphore {@code hold/1} is released. */
+    private static WorkflowRun holdResource(JenkinsRule j, String resource) throws Exception {
+        WorkflowJob holder = j.jenkins.createProject(WorkflowJob.class, "holder");
+        holder.setDefinition(new CpsFlowDefinition("lock('" + resource + "') { semaphore 'hold' }", true));
+        WorkflowRun run = holder.scheduleBuild2(0).waitForStart();
+        SemaphoreStep.waitForStart("hold/1", run);
+        return run;
+    }
+
+    private static int occurrences(String text, String part) {
+        return text.split(Pattern.quote(part), -1).length - 1;
+    }
+
+    @Test
     void lockWithLabelAndLabeledResource(JenkinsRule j) throws Exception {
         LockableResourcesManager.get().createResourceWithLabel("resource1", "label1");
         LockableResourcesManager.get().createResourceWithLabel("resource2", "label1");
@@ -1190,7 +1277,7 @@ class LockStepTest extends LockStepTestBase {
                 echo 'Finish'""", true));
         WorkflowRun b2 = p2.scheduleBuild2(0).waitForStart();
         j.waitForMessage("[Label: label1, Quantity: 3] is not free, waiting for execution ...", b2);
-        j.waitForMessage("Found 2 available resource(s). Waiting for correct amount: 3.", b2);
+        j.waitForMessage("Found 2 available resource(s) with label [label1]. Waiting for correct amount: 3.", b2);
         isPaused(b2, 1, 1);
 
         WorkflowJob p3 = j.jenkins.createProject(WorkflowJob.class, "p3");
@@ -1836,7 +1923,7 @@ class LockStepTest extends LockStepTestBase {
             """, true));
         WorkflowRun b1 = p.scheduleBuild2(0).waitForStart();
         j.waitForMessage("[Label: label1, Quantity: 2] is not free, waiting for execution ...", b1);
-        j.waitForMessage("Found 1 possible resource(s). Waiting for correct amount: 2.", b1);
+        j.waitForMessage("Found 1 possible resource(s) with label [label1]. Waiting for correct amount: 2.", b1);
         isPaused(b1, 1, 1);
 
         // a new resource appears later, e.g. a cloud node
