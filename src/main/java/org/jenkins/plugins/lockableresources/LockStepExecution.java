@@ -13,11 +13,13 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
@@ -352,16 +354,24 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
     }
 
     private void printBlockCause(PrintStream logger, List<LockableResourcesStruct> resourceHolderList) {
+        // Label and candidate requirements were already explained while the resources were selected.
+        // Explain every named resource that is not free, the ones in `extra` too, so it is clear which one blocks.
         LockableResourcesManager lrm = LockableResourcesManager.get();
-        LockableResource resource = this.step.resource != null ? lrm.fromName(this.step.resource) : null;
-
-        if (resource != null) {
-            final String logMessage = resource.getLockCauseDetail();
-            if (logMessage != null && !logMessage.isEmpty())
-                LockableResourcesManager.printLogs(logMessage, Level.FINE, LOGGER, logger);
-        } else {
-            // looks like ordered by label
-            lrm.getAvailableResources(resourceHolderList, logger, null);
+        Set<String> explained = new HashSet<>();
+        for (LockableResourcesStruct requirement : resourceHolderList) {
+            if (requirement.required == null) {
+                continue;
+            }
+            for (LockableResource required : requirement.required) {
+                LockableResource resource = lrm.fromName(required.getName());
+                if (resource == null || !explained.add(resource.getName())) {
+                    continue;
+                }
+                final String logMessage = resource.getLockCauseDetail();
+                if (logMessage != null && !logMessage.isEmpty()) {
+                    LockableResourcesManager.printLogs(logMessage, Level.FINE, LOGGER, logger);
+                }
+            }
         }
     }
 
