@@ -190,6 +190,18 @@ function deleteResource(button) {
     });
 }
 
+function moveResource(button) {
+  const resourceName = button.closest("tr").getAttribute("data-resource-name");
+  const direction = button.dataset.direction;
+
+  fetch("moveResource?resource=" + encodeURIComponent(resourceName) + "&direction=" + encodeURIComponent(direction), {
+    method: "post",
+    headers: crumb.wrap({}),
+  }).then(function (rsp) {
+    showResponse(rsp, i18n("action-on-success", "move " + direction, resourceName), i18n("action-on-fail", "move " + direction, resourceName));
+  });
+}
+
 function resource_action(button, action) {
   const resourceName = button.closest('tr').getAttribute('data-resource-name');
 
@@ -535,6 +547,8 @@ document.addEventListener("DOMContentLoaded", function () {
       resource_action(btn, btn.dataset.action);
     } else if ((btn = event.target.closest(".lockable-resources-delete-button"))) {
       deleteResource(btn);
+    } else if ((btn = event.target.closest(".lockable-resources-move-button"))) {
+      moveResource(btn);
     } else if ((btn = event.target.closest(".lockable-resources-change-queue-order"))) {
       changeQueueOrder(btn.dataset.queueItemId);
     } else if ((btn = event.target.closest(".lockable-resources-replace-note"))) {
