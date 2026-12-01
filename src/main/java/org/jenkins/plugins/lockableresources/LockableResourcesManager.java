@@ -3286,6 +3286,23 @@ public class LockableResourcesManager extends GlobalConfiguration {
     }
 
     // ---------------------------------------------------------------------------
+    /**
+     * Tells whether the given step context waits in the lock queue. Contexts are compared with {@code equals}, because
+     * after a restart the queue and the step execution are loaded separately and hold different instances.
+     */
+    @Restricted(NoExternalUse.class)
+    public boolean isQueuedContext(@NonNull StepContext context) {
+        synchronized (syncResources) {
+            for (QueuedContextStruct entry : this.queuedContexts) {
+                if (context.equals(entry.getContext())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // ---------------------------------------------------------------------------
     // Remote queue support
     // ---------------------------------------------------------------------------
 
