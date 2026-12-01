@@ -655,6 +655,11 @@ its configuration.
 The same locks are reachable over REST, so scripts and non-Jenkins tools can take them too. See
 [remote-api-curl.md](src/doc/examples/remote-api-curl.md) for the endpoints and a worked example.
 
+From GitHub Actions, use
+[Jenkins Lockable Resources Connector](https://github.com/kohtaro-satoh/jenkins-lockable-resources-connector),
+a separately maintained action built on this API. A job's acquire request joins the same queue as
+`lock()` steps, and the lock is released when the job ends, like at the end of a `lock()` block.
+
 ----
 
 ## Improve performance
