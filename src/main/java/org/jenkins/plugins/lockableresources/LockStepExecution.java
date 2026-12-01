@@ -293,19 +293,7 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
      * To acquire a lock, at least one of these properties must be non-null and non-empty.
      */
     private boolean acquireLock() {
-        if (step.isGroupOnly()) {
-            return true;
-        }
-        if (step.label != null) {
-            return true;
-        }
-        if (step.resource != null) {
-            return true;
-        }
-        if (step.candidates != null) {
-            return true;
-        }
-        if (step.extra != null && !step.extra.isEmpty()) {
+        if (requestsResources()) {
             return true;
         }
         LOGGER.warning("No lock will be acquired. Either the label, resource or extra is null or empty.");
@@ -314,6 +302,15 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
         LOGGER.warning("Resource: " + step.resource);
         LOGGER.warning("Extra: " + step.extra);
         return false;
+    }
+
+    /** Whether the step asks for anything to lock. Without it, the body runs without a lock. */
+    private boolean requestsResources() {
+        return step.isGroupOnly()
+                || step.label != null
+                || step.resource != null
+                || step.candidates != null
+                || (step.extra != null && !step.extra.isEmpty());
     }
 
     // ---------------------------------------------------------------------------
@@ -765,6 +762,22 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                 LOGGER.log(Level.WARNING, "Failed to write remote release log", ex);
             }
         }
+    }
+
+    /**
+     * Shown in the Pipeline thread dump, so that it is clear whether this step waits for its resources or holds them.
+     * A remote lock keeps the default status, because its queue lives on the remote controller, and so does a lock
+     * without any resource, because its body runs without a lock.
+     */
+    @Override
+    public String getStatus() {
+        if (remoteSession != null || !requestsResources()) {
+            return super.getStatus();
+        }
+        if (LockableResourcesManager.get().isQueuedContext(getContext())) {
+            return Messages.LockStepExecution_status_waiting(step);
+        }
+        return Messages.LockStepExecution_status_holding(step);
     }
 
     @Override
