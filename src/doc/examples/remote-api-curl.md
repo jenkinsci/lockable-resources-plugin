@@ -209,6 +209,29 @@ curl -s -u "${USER}:${TOKEN}" \
 
 ---
 
+### Take a broken resource out of circulation
+
+A job that finds the resource it holds broken can disable it before it releases it, so that the next
+waiter does not get a resource nobody has looked at. The resource stays disabled after the release, until
+it is enabled again (the *Enable* button on the server's lockable resources page, or an update with
+`"disabledCause": null` from a later holder).
+
+```bash
+# while holding LOCK_ID, and before releasing it
+curl -s -u "${USER}:${TOKEN}" \
+  -X POST \
+  -H "Content-Type: application/json" \
+  -d '{"resource": "r1", "disabledCause": "flashing failed in job 42"}' \
+  "${JENKINS}/lockable-resources/remote/v1/lease/${LOCK_ID}/update"
+```
+
+The server stores the cause as `[remote: my-script] flashing failed in job 42`, with the `clientId` of the
+acquire request, because a remote client has no Jenkins user name to show. A waiter that was already in
+the queue when the resource was disabled does not get it either: nothing is handed out between the
+disable and the release.
+
+---
+
 ### API reference
 
 #### `POST /lockable-resources/remote/v1/acquire/`
@@ -317,6 +340,50 @@ Response: `204 No Content` on success, `410 Gone` if the lock is no longer activ
 Releases the lock. Idempotent — safe to call even if already released.
 
 Response: `204 No Content`.
+
+---
+
+#### `POST /lockable-resources/remote/v1/lease/{lockId}/update`
+
+`updateLock` for a resource that the lock holds. The body takes the options of the `updateLock` pipeline step,
+with the same names and the same meaning, and the server carries them out with the same code as the step; see
+[Take a broken resource out of circulation](#take-a-broken-resource-out-of-circulation) for the common use.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `resource` | string | yes | name of a resource that this lock holds |
+| `disabledCause` | string or `null` | no | disables the resource with this cause, stored as `[remote: <clientId>] <cause>`; `null` or a blank text enables it |
+| `setNote` | string | no | replaces the note |
+| `setLabels` | string | no | replaces the labels (space separated); not together with `addLabels`/`removeLabels` |
+| `addLabels` | string | no | adds labels |
+| `removeLabels` | string | no | removes labels |
+| `createResource` | boolean | no | as for the step; changes nothing here, since a resource the lock holds exists |
+| `deleteResource` | boolean | no | as for the step; refused while the resource is locked, which it is |
+
+A field that is absent is not given. Only `disabledCause` tells `null` from absent: `null` enables the
+resource, absent leaves it as it is - the same as `disabledCause: null` and no `disabledCause` for the step.
+A value of the wrong type is refused rather than read as something else.
+
+What a request can not do is name a resource that the lock does not hold, so it never creates a resource on
+the server. The lock keeps the resource until it is released, in `ACQUIRED` as well as in `STALE`, like release.
+
+Response: `204 No Content` on success.
+
+| HTTP | errorCode | Meaning |
+|---|---|---|
+| 400 | `INVALID_JSON` | Body is not valid JSON |
+| 400 | `UNSUPPORTED_FIELD` | The body has a field that `updateLock` does not have; the message names it. It is refused, not ignored |
+| 400 | `MISSING_RESOURCE` | `resource` is missing or blank |
+| 400 | `INVALID_FIELD_VALUE` | A field has a value of the wrong type (a boolean that is not `true`/`false`, a text that is not a string) |
+| 400 | `INVALID_REQUEST` | The options do not go together, by the rules of the step (`setLabels` with `addLabels`, `deleteResource` with other options, ...) |
+| 403 | `REMOTE_API_DISABLED` | Remote API not enabled on server |
+| 404 | `RESOURCE_NOT_HELD` | The lock is active, but it does not hold `resource` |
+| 409 | `UPDATE_REJECTED` | The step would fail the same way, e.g. `deleteResource` on the resource, which is locked |
+| 410 | `LOCK_NOT_FOUND` | The lock is unknown, still queued or already released |
+| 413 | `PAYLOAD_TOO_LARGE` | Request body is over 1 MiB |
+
+A server of an older plugin version does not have this endpoint and answers it with a bare 404, without
+an `errorCode`.
 
 ---
 

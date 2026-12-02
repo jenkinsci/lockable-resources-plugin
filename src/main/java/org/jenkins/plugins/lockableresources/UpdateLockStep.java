@@ -18,6 +18,7 @@ import java.util.Collections;
 import java.util.Set;
 import java.util.logging.Logger;
 import jenkins.model.Jenkins;
+import org.jenkins.plugins.lockableresources.remote.RemoteLockRouting;
 import org.jenkinsci.plugins.workflow.steps.Step;
 import org.jenkinsci.plugins.workflow.steps.StepContext;
 import org.jenkinsci.plugins.workflow.steps.StepDescriptor;
@@ -68,6 +69,13 @@ public class UpdateLockStep extends Step implements Serializable {
 
     private boolean createResource = false;
     private boolean deleteResource = false;
+
+    /**
+     * The remote server that holds the resource, as for {@code lock()}. With it (or when a Forced server ID is
+     * configured) the step acts on the resource the enclosing remote {@code lock()} holds.
+     */
+    @CheckForNull
+    private String serverId = null;
 
     @DataBoundConstructor
     public UpdateLockStep() {
@@ -160,6 +168,16 @@ public class UpdateLockStep extends Step implements Serializable {
         return disabledCauseSet;
     }
 
+    @CheckForNull
+    public String getServerId() {
+        return serverId;
+    }
+
+    @DataBoundSetter
+    public void setServerId(@CheckForNull String serverId) {
+        this.serverId = Util.fixEmptyAndTrim(serverId);
+    }
+
     public boolean isCreateResource() {
         return createResource;
     }
@@ -205,6 +223,10 @@ public class UpdateLockStep extends Step implements Serializable {
 
     @Override
     public StepExecution start(StepContext context) {
+        // Same rule as lock(): a serverId, or a Forced server ID (delegated mode), sends it to the server
+        if (RemoteLockRouting.isRemoteRequest(serverId, LockableResourcesManager.get())) {
+            return new RemoteUpdateLockStepExecution(this, context);
+        }
         return new UpdateLockStepExecution(this, context);
     }
 

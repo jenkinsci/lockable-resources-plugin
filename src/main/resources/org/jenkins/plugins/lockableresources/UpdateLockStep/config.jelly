@@ -25,4 +25,7 @@
   <f:entry title="${%entry.disabledCause.title}" field="disabledCause">
     <f:textbox/>
   </f:entry>
+  <f:entry title="${%entry.serverId.title}" field="serverId">
+    <f:textbox/>
+  </f:entry>
 </j:jelly>
