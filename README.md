@@ -470,6 +470,9 @@ updateLock(resource: 'my-resource', disabledCause: null)
 
 The cause can also be set with Configuration as Code (`disabledCause` on a declared resource).
 
+For a resource that a remote `lock(serverId: ...)` holds, add the `serverId` to update it on the server, see
+[Updating a resource you hold on a server](#updating-a-resource-you-hold-on-a-server).
+
 On the *Lockable Resources* page, users with the *Configure* permission can disable a resource (a cause is required)
 and enable it again. A disabled resource is shown as *DISABLED* with its cause, and it can not be reserved, stolen
 or reassigned until it is enabled again.
@@ -613,6 +616,9 @@ the queue on the server is shared between local and remote waiters. The exceptio
 error. A remote lock **fails closed**:
 if the server cannot be reached, the step fails rather than running the block unlocked.
 
+`updateLock` works on the resource a remote lock holds as well, see
+[Updating a resource you hold on a server](#updating-a-resource-you-hold-on-a-server).
+
 ### On the server (the controller that owns the resource)
 
 1. *Manage Jenkins* → *Configure System* → *Lockable Resources (Server)* → **Enable remote API**.
@@ -634,6 +640,45 @@ Add the server under *Lockable Resources (Client)* → **Remote servers**: a **S
 used in `serverId:`), the **Remote Jenkins URL**, and a **Credentials ID** - a username/password
 credential holding the server user's name and API token. Set **Client ID** to something that
 identifies this controller; it is what the server shows next to the lock.
+
+### Updating a resource you hold on a server
+
+Inside the `lock()` block that holds a resource on a server, `updateLock` with the same `serverId` changes that
+resource on the server. The typical use is taking a broken resource out of circulation before the lock is
+released, so that the next build does not get a resource nobody has looked at:
+
+```groovy
+lock(resource: 'plc-01', serverId: 'server-a') {
+  try {
+    runTests()
+  } catch (e) {
+    updateLock(serverId: 'server-a', resource: 'plc-01',
+               disabledCause: "Tests crashed in ${env.BUILD_URL}")
+    throw e
+  }
+}
+```
+
+The resource stays with the build until the block ends. It is then free but disabled: no waiting build gets it,
+including the ones that were already in the queue when it was disabled, until it is enabled again - with the
+*Enable* button on the server's *Lockable Resources* page, or with `disabledCause: null`. The server shows the
+cause as `[remote: <Client ID>] <cause>`.
+
+The options mean on the server what they mean locally, and the server carries them out with the same code: a
+pipeline on a client is trusted with the resource it holds as a pipeline on the server is. What differs is which
+resource can be named:
+
+* **Only a resource that the enclosing remote `lock()` of this build holds.** A remote `updateLock` therefore never
+  creates a resource on the server: `createResource` changes nothing for a resource the build holds (it exists, as
+  locally), and naming a resource the build does not hold fails the step.
+* `deleteResource` fails, as it does locally for a resource that is locked.
+* **It fails closed**, like the remote `lock()`: an error from the server fails the step, and so does a server of an
+  older plugin version, which does not have this call.
+* With **Forced server ID** (delegated mode) `updateLock` goes to the server with or without `serverId`, as `lock()`
+  does, since no local resource can be reached from a pipeline then.
+
+The same call is available over REST for tools that are not Jenkins, see
+[remote-api-curl.md](src/doc/examples/remote-api-curl.md).
 
 ### Delegated mode
 

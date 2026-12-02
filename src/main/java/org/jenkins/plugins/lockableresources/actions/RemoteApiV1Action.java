@@ -19,6 +19,7 @@ import net.sf.json.JSONNull;
 import net.sf.json.JSONObject;
 import org.jenkins.plugins.lockableresources.LockableResource;
 import org.jenkins.plugins.lockableresources.LockableResourcesManager;
+import org.jenkins.plugins.lockableresources.UpdateLockStep;
 import org.jenkins.plugins.lockableresources.remote.RemoteLockManager;
 import org.jenkins.plugins.lockableresources.remote.RemoteLockRecord;
 import org.jenkins.plugins.lockableresources.remote.RemoteLockRequest;
@@ -40,6 +41,7 @@ import org.kohsuke.stapler.verb.GET;
  *   <li>{@code GET  /acquire/{lockId}} - poll acquire status</li>
  *   <li>{@code POST /lease/{lockId}/heartbeat} - renew lease</li>
  *   <li>{@code POST /lease/{lockId}/release} - release lock</li>
+ *   <li>{@code POST /lease/{lockId}/update} - updateLock for a resource the lock holds</li>
  * </ul>
  *
  * <p>All endpoints require the dedicated {@link LockableResourcesRootAction#REMOTE}
@@ -319,7 +321,7 @@ public class RemoteApiV1Action {
     }
 
     // -----------------------------------------------------------------------
-    // Routes /lease/{lockId}/heartbeat and /lease/{lockId}/release
+    // Routes /lease/{lockId}/heartbeat, /release and /update
     // -----------------------------------------------------------------------
 
     public static final class LeaseRouter {
@@ -328,8 +330,23 @@ public class RemoteApiV1Action {
         }
     }
 
-    /** Serves {@code POST /lease/{lockId}/heartbeat} and {@code POST /lease/{lockId}/release}. */
+    /** Serves {@code POST /lease/{lockId}/heartbeat}, {@code /release} and {@code /update}. */
     public static final class LeaseResource {
+
+        /**
+         * The options of {@code updateLock}, which {@code POST /lease/{lockId}/update} takes. Anything else is
+         * refused rather than ignored, so that a client never takes "nothing happened" for success - for
+         * instance an option a newer {@code updateLock} has and this server does not know yet.
+         */
+        private static final List<String> UPDATE_FIELDS = List.of(
+                "resource",
+                "createResource",
+                "deleteResource",
+                "setLabels",
+                "addLabels",
+                "removeLabels",
+                "setNote",
+                "disabledCause");
 
         private final String lockId;
 
@@ -372,6 +389,150 @@ public class RemoteApiV1Action {
 
             RemoteLockManager.get().release(lockId); // idempotent
             rsp.setStatus(204);
+        }
+
+        /**
+         * Serves {@code POST /lease/{lockId}/update}: {@code updateLock} for a resource that this lock holds.
+         *
+         * <p>The body has the options of the {@code updateLock} step, with the same names and the same meaning,
+         * and they are carried out by the same code as the step
+         * ({@link org.jenkins.plugins.lockableresources.UpdateLockStepExecution#apply}): a pipeline on a client
+         * is trusted with the resource it holds as far as a pipeline on this server is trusted with any resource.
+         * What a remote request can not do is name a resource that the lock does not hold, which also keeps the
+         * rule that a remote request never creates a resource here.
+         *
+         * <p>Absent means "not given" for every field. For {@code disabledCause}, an explicit {@code null} or a
+         * blank text means "enable", as {@code disabledCause: null} does for the step. A value of the wrong type
+         * is refused instead of being read as something else.
+         */
+        @RequirePOST
+        public void doUpdate(StaplerRequest2 req, StaplerResponse2 rsp) throws IOException {
+            Jenkins.get().checkPermission(LockableResourcesRootAction.REMOTE);
+
+            if (!LockableResourcesManager.get().isRemoteApiEnabled()) {
+                sendJsonError(rsp, 403, "REMOTE_API_DISABLED", "Remote API is not enabled");
+                return;
+            }
+
+            JSONObject body;
+            try {
+                body = parseJsonBody(req);
+            } catch (PayloadTooLargeException e) {
+                sendJsonError(
+                        rsp,
+                        413,
+                        "PAYLOAD_TOO_LARGE",
+                        "Request body exceeds the maximum allowed size of " + MAX_BODY_CHARS + " characters");
+                return;
+            } catch (Exception e) {
+                sendJsonError(rsp, 400, "INVALID_JSON", "Request body must be valid JSON");
+                return;
+            }
+
+            List<String> unsupported = new ArrayList<>();
+            for (Object key : body.keySet()) {
+                if (!UPDATE_FIELDS.contains(String.valueOf(key))) {
+                    unsupported.add(String.valueOf(key));
+                }
+            }
+            if (!unsupported.isEmpty()) {
+                sendJsonError(
+                        rsp,
+                        400,
+                        "UNSUPPORTED_FIELD",
+                        "Unknown field(s): " + String.join(", ", unsupported) + ". Supported: "
+                                + String.join(", ", UPDATE_FIELDS));
+                return;
+            }
+
+            String resource = stringField(body, "resource");
+            if (resource == null) {
+                sendJsonError(rsp, 400, "MISSING_RESOURCE", "Field 'resource' is required");
+                return;
+            }
+
+            // The step itself carries the request: its setters give every option the meaning it has in a
+            // pipeline (blank is "not given", a blank or null disabledCause is "enable"), and validate() applies
+            // the same rules on how they combine.
+            UpdateLockStep update = new UpdateLockStep();
+            try {
+                update.setResource(resource);
+                update.setCreateResource(booleanField(body, "createResource"));
+                update.setDeleteResource(booleanField(body, "deleteResource"));
+                update.setSetLabels(textField(body, "setLabels"));
+                update.setAddLabels(textField(body, "addLabels"));
+                update.setRemoveLabels(textField(body, "removeLabels"));
+                update.setSetNote(textField(body, "setNote"));
+                if (body.containsKey("disabledCause")) {
+                    Object cause = body.get("disabledCause");
+                    if (JSONNull.getInstance().equals(cause)) {
+                        update.setDisabledCause(null);
+                    } else if (cause instanceof String) {
+                        update.setDisabledCause((String) cause);
+                    } else {
+                        throw new InvalidFieldException("disabledCause must be a string or null, got: " + cause);
+                    }
+                }
+            } catch (InvalidFieldException e) {
+                sendJsonError(rsp, 400, "INVALID_FIELD_VALUE", e.getMessage());
+                return;
+            }
+            try {
+                update.validate();
+            } catch (IllegalArgumentException e) {
+                sendJsonError(rsp, 400, "INVALID_REQUEST", e.getMessage());
+                return;
+            }
+
+            RemoteLockManager.UpdateResult result;
+            try {
+                result = RemoteLockManager.get().updateHeldResource(lockId, update);
+            } catch (IllegalStateException e) {
+                // what the step would fail with too, e.g. deleting the resource while it is locked
+                sendJsonError(rsp, 409, "UPDATE_REJECTED", e.getMessage());
+                return;
+            }
+            switch (result) {
+                case UPDATED:
+                    rsp.setStatus(204);
+                    return;
+                case NOT_HELD:
+                    sendJsonError(
+                            rsp,
+                            404,
+                            "RESOURCE_NOT_HELD",
+                            "Lock " + lockId + " does not hold resource: " + resource
+                                    + ". A remote request only changes a resource its lock holds, and never creates"
+                                    + " one.");
+                    return;
+                default:
+                    sendJsonError(rsp, 410, "LOCK_NOT_FOUND", "Lock not found or not active: " + lockId);
+            }
+        }
+
+        /** A boolean option: absent and null are {@code false}; anything but a JSON boolean is refused. */
+        private static boolean booleanField(JSONObject json, String key) throws InvalidFieldException {
+            if (isAbsent(json, key)) {
+                return false;
+            }
+            Object value = json.get(key);
+            if (value instanceof Boolean) {
+                return (Boolean) value;
+            }
+            throw new InvalidFieldException(key + " must be true or false, got: " + value);
+        }
+
+        /** A text option: absent and null are "not given" (blank too, as for the step); a non-string is refused. */
+        @edu.umd.cs.findbugs.annotations.CheckForNull
+        private static String textField(JSONObject json, String key) throws InvalidFieldException {
+            if (isAbsent(json, key)) {
+                return null;
+            }
+            Object value = json.get(key);
+            if (value instanceof String) {
+                return (String) value;
+            }
+            throw new InvalidFieldException(key + " must be a string, got: " + value);
         }
     }
 
