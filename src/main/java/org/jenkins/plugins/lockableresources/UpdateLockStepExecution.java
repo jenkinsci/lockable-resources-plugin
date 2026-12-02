@@ -5,6 +5,7 @@
  */
 package org.jenkins.plugins.lockableresources;
 
+import edu.umd.cs.findbugs.annotations.CheckForNull;
 import hudson.model.TaskListener;
 import java.io.PrintStream;
 import java.util.ArrayList;
@@ -16,6 +17,8 @@ import java.util.logging.Logger;
 import java.util.stream.Collectors;
 import org.jenkinsci.plugins.workflow.steps.AbstractStepExecutionImpl;
 import org.jenkinsci.plugins.workflow.steps.StepContext;
+import org.kohsuke.accmod.Restricted;
+import org.kohsuke.accmod.restrictions.NoExternalUse;
 
 /**
  * Execution logic for the {@link UpdateLockStep}.
@@ -40,15 +43,33 @@ public class UpdateLockStepExecution extends AbstractStepExecutionImpl {
         LockableResourcesManager lrm = LockableResourcesManager.get();
 
         synchronized (LockableResourcesManager.syncResources) {
-            if (step.isDeleteResource()) {
-                handleDeleteResource(lrm, logger);
-            } else {
-                handleUpdateResource(lrm, logger);
-            }
+            apply(step, lrm, logger);
         }
 
         getContext().onSuccess(null);
         return true;
+    }
+
+    /**
+     * Applies {@code step} to its resource. Must be called under {@link LockableResourcesManager#syncResources}.
+     *
+     * <p>{@link #start()} uses it for a pipeline here, and the remote API for a resource that a remote client
+     * holds on this server, so an option does the same and is refused for the same reasons either way. The update
+     * methods use the step and nothing of the pipeline context, so an execution without a context is enough to
+     * run them: on the server there is no pipeline, only a request.
+     *
+     * @param logger where to report what was done, or {@code null} for nowhere
+     * @throws IllegalStateException when the update can not be applied (the resource does not exist, or it is in
+     *     use and is to be deleted)
+     */
+    @Restricted(NoExternalUse.class)
+    public static void apply(UpdateLockStep step, LockableResourcesManager lrm, @CheckForNull PrintStream logger) {
+        UpdateLockStepExecution execution = new UpdateLockStepExecution(step, null);
+        if (step.isDeleteResource()) {
+            execution.handleDeleteResource(lrm, logger);
+        } else {
+            execution.handleUpdateResource(lrm, logger);
+        }
     }
 
     /**

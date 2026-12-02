@@ -1,0 +1,19 @@
+<div>
+  <p>
+    The remote server that owns the resource, as for <code>lock</code>. Use it inside the
+    <code>lock</code> block that holds the resource, to update it on that server. When a
+    <em>Forced server ID</em> is configured, <code>updateLock</code> is sent to that server whether or not this
+    is set, like <code>lock</code> is.
+  </p>
+  <p>
+    The other options mean on the server what they mean here, and the server carries them out the same way. The
+    difference is which resource can be named: only one that the enclosing remote <code>lock</code> of this build
+    holds. So a remote <code>updateLock</code> never creates a resource, and <code>createResource</code> changes
+    nothing for a resource that the build holds, as it does locally for one that exists. A disabled cause is shown
+    on the server as <code>[remote: &lt;client id&gt;] &lt;cause&gt;</code>.
+  </p>
+  <p>
+    Example:
+    <code>updateLock(serverId: 'server-a', resource: 'plc-01', disabledCause: 'Crashed in ${env.BUILD_URL}')</code>
+  </p>
+</div>

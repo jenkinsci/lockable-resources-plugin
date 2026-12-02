@@ -9,12 +9,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.jenkins.plugins.lockableresources.LockableResource;
 import org.jenkins.plugins.lockableresources.LockableResourcesManager;
+import org.jenkins.plugins.lockableresources.UpdateLockStep;
 import org.jenkins.plugins.lockableresources.util.Constants;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -990,5 +993,224 @@ class RemoteLockManagerTest {
         String detail = resource.getLockCauseDetail();
         assertNotNull(detail);
         assertTrue(detail.contains("remote lockId lost-lock-id"), detail);
+    }
+
+    // -----------------------------------------------------------------------
+    // updateHeldResource: updateLock for a resource that a remote lock holds
+    // -----------------------------------------------------------------------
+
+    private static LockableResource exposed(String name) {
+        LockableResourcesManager manager = LockableResourcesManager.get();
+        manager.setRemoteApiEnabled(true);
+        manager.setExposeLabel("remote-ok");
+        manager.createResourceWithLabel(name, "remote-ok");
+        return manager.fromName(name);
+    }
+
+    /** An updateLock for {@code resource}, its options set through the step's own setters, as a pipeline does. */
+    private static UpdateLockStep step(String resource, Consumer<UpdateLockStep> options) {
+        UpdateLockStep step = new UpdateLockStep();
+        step.setResource(resource);
+        options.accept(step);
+        return step;
+    }
+
+    private static RemoteLockManager.UpdateResult update(String lockId, UpdateLockStep update) {
+        return RemoteLockManager.get().updateHeldResource(lockId, update);
+    }
+
+    private static RemoteLockManager.UpdateResult disable(String lockId, String resource, String cause) {
+        return update(lockId, step(resource, s -> s.setDisabledCause(cause)));
+    }
+
+    @Test
+    void aHolderDisablesItsResourceAndKeepsIt(JenkinsRule j) {
+        LockableResource resource = exposed("res-a");
+        RemoteLockRecord record = RemoteLockManager.get().enqueue(req("res-a"), "client-a");
+        assertEquals(RemoteLockState.ACQUIRED, record.getState());
+
+        assertEquals(RemoteLockManager.UpdateResult.UPDATED, disable(record.getLockId(), "res-a", "boom"));
+
+        assertTrue(resource.isDisabled());
+        assertEquals("[remote: client-a] boom", resource.getDisabledCause());
+        // disabling never takes the resource away from its holder
+        assertEquals(record.getLockId(), resource.getRemoteLockedBy());
+        assertEquals(RemoteLockState.ACQUIRED, record.getState());
+
+        RemoteLockManager.get().release(record.getLockId());
+        assertTrue(resource.isFree());
+        assertTrue(resource.isDisabled(), "released, but still disabled");
+    }
+
+    @Test
+    void theOriginIsNamedEvenWithoutAClientId(JenkinsRule j) {
+        LockableResource resource = exposed("res-a");
+        RemoteLockRecord record = RemoteLockManager.get().enqueue(req("res-a"), null);
+
+        disable(record.getLockId(), "res-a", "boom");
+
+        assertEquals("[remote] boom", resource.getDisabledCause());
+    }
+
+    @Test
+    void aHolderCanEnableItsResourceAgain(JenkinsRule j) {
+        // the same as a local updateLock(disabledCause: null): trusted like a pipeline on this server
+        LockableResource resource = exposed("res-a");
+        RemoteLockRecord record = RemoteLockManager.get().enqueue(req("res-a"), "client-a");
+        disable(record.getLockId(), "res-a", "boom");
+
+        assertEquals(RemoteLockManager.UpdateResult.UPDATED, disable(record.getLockId(), "res-a", null));
+
+        assertFalse(resource.isDisabled());
+    }
+
+    @Test
+    void aWaiterQueuedBeforeTheDisableDoesNotGetTheReleasedResource(JenkinsRule j) {
+        // The point of disabling from inside the lock: between "the holder says it is broken" and "the
+        // holder releases it" nobody else may be handed the resource - least of all a waiter that was
+        // already in the queue when the disable happened.
+        LockableResource resource = exposed("res-a");
+        RemoteLockRecord holder = RemoteLockManager.get().enqueue(req("res-a"), "client-a");
+        RemoteLockRecord waiter = RemoteLockManager.get().enqueue(req("res-a"), "client-b");
+        assertEquals(RemoteLockState.ACQUIRED, holder.getState());
+        assertEquals(RemoteLockState.QUEUED, waiter.getState());
+
+        disable(holder.getLockId(), "res-a", "boom");
+        RemoteLockManager.get().release(holder.getLockId());
+
+        assertEquals(RemoteLockState.QUEUED, waiter.getState(), "the waiter must not get a disabled resource");
+        assertTrue(resource.isFree());
+        assertNull(resource.getRemoteLockedBy());
+
+        // enabling is the way back, and it lets the waiter take the resource
+        LockableResourcesManager.get().setDisabledCause(resource, null);
+        assertEquals(RemoteLockState.ACQUIRED, waiter.getState());
+        assertEquals(waiter.getLockId(), resource.getRemoteLockedBy());
+    }
+
+    @Test
+    void theOtherOptionsApplyAsForTheStep(JenkinsRule j) {
+        LockableResource resource = exposed("res-a");
+        resource.setLabelsFromString("remote-ok old");
+        RemoteLockRecord record = RemoteLockManager.get().enqueue(req("res-a"), "client-a");
+
+        update(record.getLockId(), step("res-a", s -> {
+            s.setAddLabels("new more");
+            s.setRemoveLabels("old");
+            s.setSetNote("n");
+        }));
+
+        assertEquals(List.of("remote-ok", "new", "more"), resource.getLabelsAsList());
+        assertEquals("n", resource.getNote());
+    }
+
+    @Test
+    void createResourceChangesNothingForAResourceTheLockHolds(JenkinsRule j) {
+        // locally, createResource is a no-op for a resource that exists; a held one always exists
+        LockableResource resource = exposed("res-a");
+        RemoteLockRecord record = RemoteLockManager.get().enqueue(req("res-a"), "client-a");
+
+        assertEquals(RemoteLockManager.UpdateResult.UPDATED, update(record.getLockId(), step("res-a", s -> {
+            s.setCreateResource(true);
+            s.setSetNote("n");
+        })));
+
+        assertEquals("n", resource.getNote());
+        assertFalse(resource.isEphemeral());
+    }
+
+    @Test
+    void aRemoteUpdateNeverCreatesAResource(JenkinsRule j) {
+        exposed("res-a");
+        RemoteLockRecord record = RemoteLockManager.get().enqueue(req("res-a"), "client-a");
+
+        assertEquals(
+                RemoteLockManager.UpdateResult.NOT_HELD,
+                update(record.getLockId(), step("brand-new", s -> s.setCreateResource(true))));
+
+        assertNull(LockableResourcesManager.get().fromName("brand-new"), "a remote request must not create it");
+    }
+
+    @Test
+    void deletingTheHeldResourceIsRefusedAsForTheStep(JenkinsRule j) {
+        LockableResource resource = exposed("res-a");
+        RemoteLockRecord record = RemoteLockManager.get().enqueue(req("res-a"), "client-a");
+
+        IllegalStateException refused = assertThrows(
+                IllegalStateException.class,
+                () -> update(record.getLockId(), step("res-a", s -> s.setDeleteResource(true))));
+
+        assertTrue(refused.getMessage().contains("currently locked or queued"), refused.getMessage());
+        assertNotNull(LockableResourcesManager.get().fromName("res-a"));
+        assertEquals(record.getLockId(), resource.getRemoteLockedBy());
+    }
+
+    @Test
+    void onlyTheNamedResourceOfSeveralIsChanged(JenkinsRule j) {
+        LockableResourcesManager manager = LockableResourcesManager.get();
+        manager.setRemoteApiEnabled(true);
+        manager.setExposeLabel("remote-ok");
+        manager.createResourceWithLabel("res-a", "remote-ok plc");
+        manager.createResourceWithLabel("res-b", "remote-ok plc");
+        RemoteLockRecord record = RemoteLockManager.get().enqueue(labelReq("plc", 2, false), "client-a");
+        assertEquals(RemoteLockState.ACQUIRED, record.getState());
+
+        disable(record.getLockId(), "res-b", "boom");
+
+        assertFalse(manager.fromName("res-a").isDisabled());
+        assertTrue(manager.fromName("res-b").isDisabled());
+    }
+
+    @Test
+    void aStaleLockCanStillUpdateLikeItCanRelease(JenkinsRule j) {
+        // A lock whose state is unknown is still the holder's: it can say the resource is not to be handed
+        // out again (release is accepted in STALE for the same reason).
+        LockableResource resource = exposed("res-a");
+        RemoteLockRecord record = RemoteLockManager.get().enqueue(req("res-a"), "client-a");
+        record.markStale();
+        assertEquals(RemoteLockState.STALE, record.getState());
+
+        assertEquals(RemoteLockManager.UpdateResult.UPDATED, disable(record.getLockId(), "res-a", "boom"));
+        assertTrue(resource.isDisabled());
+    }
+
+    @Test
+    void aLockThatIsNotActiveCanNotUpdate(JenkinsRule j) {
+        LockableResource resource = exposed("res-a");
+        RemoteLockManager manager = RemoteLockManager.get();
+
+        assertEquals(RemoteLockManager.UpdateResult.LOCK_NOT_ACTIVE, disable("no-such-lock", "res-a", "boom"));
+
+        RemoteLockRecord holder = manager.enqueue(req("res-a"), "client-a");
+        RemoteLockRecord waiter = manager.enqueue(req("res-a"), "client-b");
+        assertEquals(RemoteLockState.QUEUED, waiter.getState());
+        assertEquals(
+                RemoteLockManager.UpdateResult.LOCK_NOT_ACTIVE,
+                disable(waiter.getLockId(), "res-a", "boom"),
+                "a queued request holds nothing");
+        assertFalse(resource.isDisabled());
+
+        manager.release(holder.getLockId());
+        // the release promotes the waiter, so the resource is somebody else's now
+        assertEquals(RemoteLockState.ACQUIRED, waiter.getState());
+        assertEquals(
+                RemoteLockManager.UpdateResult.LOCK_NOT_ACTIVE,
+                disable(holder.getLockId(), "res-a", "boom"),
+                "a released lock can not change a resource that has passed to another holder");
+        assertFalse(resource.isDisabled());
+    }
+
+    @Test
+    void aLockCanNotReachAResourceItDoesNotHold(JenkinsRule j) {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        exposed("res-a");
+        lrm.createResourceWithLabel("res-other", "remote-ok");
+        RemoteLockRecord record = RemoteLockManager.get().enqueue(req("res-a"), "client-a");
+
+        assertEquals(RemoteLockManager.UpdateResult.NOT_HELD, disable(record.getLockId(), "res-other", "boom"));
+        assertEquals(RemoteLockManager.UpdateResult.NOT_HELD, disable(record.getLockId(), "no-such-resource", "boom"));
+
+        assertFalse(lrm.fromName("res-other").isDisabled(), "a lock must not reach a resource it does not hold");
+        assertFalse(lrm.fromName("res-a").isDisabled());
     }
 }
