@@ -2330,6 +2330,34 @@ public class LockableResourcesManager extends GlobalConfiguration {
     }
 
     // ---------------------------------------------------------------------------
+    /**
+     * Swaps {@code resource} with its neighbour in the resource list, one position up (towards the
+     * start) or down, and saves the new order. The list order is the order of the management page
+     * and the preference order of the sequential selection by label.
+     *
+     * @return {@code false} when the resource is not in the list or is already at that edge (nothing
+     *     changes then).
+     */
+    @Restricted(NoExternalUse.class)
+    public boolean moveResource(@NonNull final LockableResource resource, final boolean up) {
+        synchronized (syncResources) {
+            int index = this.resources.indexOf(resource);
+            if (index < 0) {
+                return false;
+            }
+            int target = up ? index - 1 : index + 1;
+            if (target < 0 || target >= this.resources.size()) {
+                return false;
+            }
+            Collections.swap(this.resources, index, target);
+            // the cached candidate lists of queued freestyle builds keep the old order
+            cachedCandidates.invalidateAll();
+            save();
+            return true;
+        }
+    }
+
+    // ---------------------------------------------------------------------------
     @Restricted(NoExternalUse.class)
     public boolean addResource(@Nullable final LockableResource resource) {
         return this.addResource(resource, /*doSave*/ false);

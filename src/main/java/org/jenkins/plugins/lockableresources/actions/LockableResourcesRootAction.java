@@ -1734,6 +1734,45 @@ public class LockableResourcesRootAction implements RootAction {
     }
 
     // ---------------------------------------------------------------------------
+    /**
+     * Moves a resource one position up or down in the resource list from the management page.
+     * Parameters: {@code resource} (the name) and {@code direction} ({@code up} or {@code down}).
+     * Moving the first resource up or the last one down changes nothing.
+     */
+    @Restricted(NoExternalUse.class)
+    @RequirePOST
+    public void doMoveResource(final StaplerRequest2 req, final StaplerResponse2 rsp)
+            throws IOException, ServletException {
+        Jenkins.get().checkPermission(CONFIGURE);
+
+        String name = req.getParameter("resource");
+        String direction = req.getParameter("direction");
+        final boolean up;
+        if ("up".equals(direction)) {
+            up = true;
+        } else if ("down".equals(direction)) {
+            up = false;
+        } else {
+            rsp.sendError(400, Messages.error_invalidMoveDirection(direction));
+            return;
+        }
+
+        LockableResourcesManager manager = LockableResourcesManager.get();
+        synchronized (LockableResourcesManager.syncResources) {
+            LockableResource resource = manager.fromName(name);
+            if (resource == null) {
+                rsp.sendError(404, Messages.error_resourceDoesNotExist(name));
+                return;
+            }
+            if (manager.moveResource(resource, up)) {
+                LOGGER.info(
+                        "doMoveResource: user='" + getUserName() + "' resource=" + name + " direction=" + direction);
+            }
+        }
+        rsp.forwardToPreviousPage(req);
+    }
+
+    // ---------------------------------------------------------------------------
     private List<LockableResource> getResourcesFromRequest(final StaplerRequest2 req, final StaplerResponse2 rsp)
             throws IOException, ServletException {
         // todo, when you try to improve the API to use multiple resources (a list instead of single

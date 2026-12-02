@@ -430,6 +430,25 @@ THE SOFTWARE.
                 >
                   <l:icon src="symbol-settings" />
                 </button>
+                <!-- Move up / down in the resource list (the order of the sequential selection by label) -->
+                <button
+                  data-direction="up"
+                  class="jenkins-button jenkins-button--tertiary lockable-resources-move-button"
+                  tooltip="${%btn.moveUp}"
+                  aria-label="${%btn.moveUp}"
+                  disabled="${idx.first ? 'true' : null}"
+                >
+                  <l:icon src="symbol-arrow-up-outline plugin-ionicons-api" />
+                </button>
+                <button
+                  data-direction="down"
+                  class="jenkins-button jenkins-button--tertiary lockable-resources-move-button"
+                  tooltip="${%btn.moveDown}"
+                  aria-label="${%btn.moveDown}"
+                  disabled="${idx.last ? 'true' : null}"
+                >
+                  <l:icon src="symbol-arrow-down-outline plugin-ionicons-api" />
+                </button>
               </l:hasPermission>
               </div>
             </td>

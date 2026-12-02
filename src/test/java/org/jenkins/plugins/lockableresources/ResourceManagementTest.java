@@ -19,10 +19,12 @@ import net.sf.json.JSONArray;
 import net.sf.json.JSONObject;
 import org.htmlunit.HttpMethod;
 import org.htmlunit.WebRequest;
+import org.htmlunit.WebResponse;
 import org.htmlunit.html.DomElement;
 import org.htmlunit.html.HtmlPage;
 import org.htmlunit.util.NameValuePair;
 import org.jenkins.plugins.lockableresources.actions.LockableResourcesRootAction;
+import org.jenkins.plugins.lockableresources.queue.LockableResourcesStruct;
 import org.jenkins.plugins.lockableresources.util.Constants;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
@@ -799,5 +801,184 @@ class ResourceManagementTest {
                 "User without Jenkins.READ should be denied (got 403 or redirected to login)",
                 status == 403 || url.contains("login"),
                 is(true));
+    }
+
+    // --- Resource order (move up / move down) ---
+
+    private static List<String> resourceNames() {
+        return LockableResourcesManager.getResourcesNames(
+                LockableResourcesManager.get().getReadOnlyResources());
+    }
+
+    private static WebResponse postMove(
+            JenkinsRule j, JenkinsRule.WebClient wc, String base, String resource, String direction) throws Exception {
+        WebRequest req = new WebRequest(url(j, base + "/moveResource"), HttpMethod.POST);
+        req.setAdditionalHeader("Referer", url(j, base).toString());
+        List<NameValuePair> params = new ArrayList<>();
+        if (resource != null) {
+            params.add(new NameValuePair("resource", resource));
+        }
+        if (direction != null) {
+            params.add(new NameValuePair("direction", direction));
+        }
+        req.setRequestParameters(params);
+        return wc.getPage(req).getWebResponse();
+    }
+
+    private static JenkinsRule.WebClient loginWithoutConfigure(JenkinsRule j) throws Exception {
+        // every plugin permission except CONFIGURE
+        j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+        j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy()
+                .grant(
+                        jenkins.model.Jenkins.READ,
+                        LockableResourcesRootAction.VIEW,
+                        LockableResourcesRootAction.RESERVE,
+                        LockableResourcesRootAction.UNLOCK,
+                        LockableResourcesRootAction.STEAL,
+                        LockableResourcesRootAction.QUEUE)
+                .everywhere()
+                .to("operator"));
+        j.jenkins.setCrumbIssuer(null);
+        JenkinsRule.WebClient wc = j.createWebClient();
+        wc.login("operator");
+        wc.getOptions().setThrowExceptionOnFailingStatusCode(false);
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+        return wc;
+    }
+
+    @Test
+    void moveResourceChangesOrderOnBothUrls(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        lrm.createResource("r1");
+        lrm.createResource("r2");
+        lrm.createResource("r3");
+        JenkinsRule.WebClient wc = loginAsAdmin(j);
+
+        assertThat(postMove(j, wc, "lockable-resources", "r3", "up").getStatusCode(), is(200));
+        assertThat(resourceNames(), is(List.of("r1", "r3", "r2")));
+
+        assertThat(postMove(j, wc, "manage/lockable-resources", "r1", "down").getStatusCode(), is(200));
+        assertThat(resourceNames(), is(List.of("r3", "r1", "r2")));
+    }
+
+    @Test
+    void moveResourceAtEdgesIsNoOp(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        lrm.createResource("r1");
+        lrm.createResource("r2");
+        JenkinsRule.WebClient wc = loginAsAdmin(j);
+
+        assertThat(postMove(j, wc, "lockable-resources", "r1", "up").getStatusCode(), is(200));
+        assertThat(postMove(j, wc, "lockable-resources", "r2", "down").getStatusCode(), is(200));
+        assertThat(resourceNames(), is(List.of("r1", "r2")));
+    }
+
+    @Test
+    void moveResourceDeniedWithoutConfigure(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        lrm.createResource("r1");
+        lrm.createResource("r2");
+        JenkinsRule.WebClient wc = loginWithoutConfigure(j);
+
+        assertThat(postMove(j, wc, "lockable-resources", "r2", "up").getStatusCode(), is(403));
+        assertThat(postMove(j, wc, "manage/lockable-resources", "r2", "up").getStatusCode(), is(403));
+        assertThat(resourceNames(), is(List.of("r1", "r2")));
+    }
+
+    @Test
+    void moveUnknownResourceReturns404(JenkinsRule j) throws Exception {
+        LockableResourcesManager.get().createResource("r1");
+        JenkinsRule.WebClient wc = loginAsAdmin(j);
+        wc.getOptions().setThrowExceptionOnFailingStatusCode(false);
+
+        assertThat(postMove(j, wc, "lockable-resources", "missing", "up").getStatusCode(), is(404));
+        assertThat(postMove(j, wc, "lockable-resources", null, "up").getStatusCode(), is(404));
+    }
+
+    @Test
+    void moveResourceWithInvalidDirectionReturns400(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        lrm.createResource("r1");
+        lrm.createResource("r2");
+        JenkinsRule.WebClient wc = loginAsAdmin(j);
+        wc.getOptions().setThrowExceptionOnFailingStatusCode(false);
+
+        assertThat(postMove(j, wc, "lockable-resources", "r2", "sideways").getStatusCode(), is(400));
+        assertThat(postMove(j, wc, "lockable-resources", "r2", null).getStatusCode(), is(400));
+        assertThat(resourceNames(), is(List.of("r1", "r2")));
+    }
+
+    @Test
+    void moveResourceRequiresPost(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        lrm.createResource("r1");
+        lrm.createResource("r2");
+        JenkinsRule.WebClient wc = loginAsAdmin(j);
+        wc.getOptions().setThrowExceptionOnFailingStatusCode(false);
+
+        WebRequest req =
+                new WebRequest(url(j, "lockable-resources/moveResource?resource=r2&direction=up"), HttpMethod.GET);
+        assertThat(wc.getPage(req).getWebResponse().getStatusCode(), is(405));
+        assertThat(resourceNames(), is(List.of("r1", "r2")));
+    }
+
+    @Test
+    void moveButtonsVisibleWithConfigureAndDisabledAtEdges(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        lrm.createResource("r1");
+        lrm.createResource("r2");
+        lrm.createResource("r3");
+        JenkinsRule.WebClient wc = loginAsAdmin(j);
+
+        for (String path : List.of("lockable-resources", "manage/lockable-resources")) {
+            HtmlPage page = wc.goTo(path);
+            List<DomElement> buttons = new ArrayList<>();
+            page.querySelectorAll("button.lockable-resources-move-button")
+                    .forEach(node -> buttons.add((DomElement) node));
+            // up and down for each of the three rows
+            assertThat(buttons.size(), is(6));
+            List<Boolean> disabled = new ArrayList<>();
+            for (DomElement button : buttons) {
+                disabled.add(button.hasAttribute("disabled"));
+            }
+            assertThat(disabled, is(List.of(true, false, false, false, false, true)));
+            assertThat(buttons.get(0).getAttribute("data-direction"), is("up"));
+            assertThat(buttons.get(1).getAttribute("data-direction"), is("down"));
+        }
+    }
+
+    @Test
+    void moveButtonsHiddenWithoutConfigure(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        lrm.createResource("r1");
+        lrm.createResource("r2");
+        JenkinsRule.WebClient wc = loginWithoutConfigure(j);
+
+        HtmlPage page = wc.goTo("lockable-resources");
+        assertThat(page.getWebResponse().getStatusCode(), is(200));
+        String content = page.getWebResponse().getContentAsString();
+        assertThat(content, containsString("data-resource-name=\"r1\""));
+        assertThat(content, not(containsString("lockable-resources-move-button")));
+    }
+
+    @Test
+    void movedResourceIsPreferredBySequentialLabelSelection(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        lrm.createResourceWithLabel("device1", "device");
+        lrm.createResourceWithLabel("device2", "device");
+        List<LockableResourcesStruct> request = List.of(new LockableResourcesStruct(null, "device", 1));
+
+        assertThat(selectedNames(lrm, request), is(List.of("device1")));
+
+        JenkinsRule.WebClient wc = loginAsAdmin(j);
+        assertThat(postMove(j, wc, "lockable-resources", "device2", "up").getStatusCode(), is(200));
+        assertThat(selectedNames(lrm, request), is(List.of("device2")));
+
+        lrm.setRequireDistinctResources(true);
+        assertThat(selectedNames(lrm, request), is(List.of("device2")));
+    }
+
+    private static List<String> selectedNames(LockableResourcesManager lrm, List<LockableResourcesStruct> request) {
+        return LockableResourcesManager.getResourcesNames(lrm.getAvailableResources(request));
     }
 }

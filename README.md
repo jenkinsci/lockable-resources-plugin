@@ -804,6 +804,7 @@ Name | Permission | Description
 Add Resource | CONFIGURE | Creates a new lockable resource.
 Edit (Gear Icon) | CONFIGURE | Edits an existing resource (name, description, labels, properties).
 Delete | CONFIGURE | Deletes a resource (only if not locked, reserved, or queued).
+Move up / Move down | CONFIGURE | Moves a resource one position up or down in the resource list. See [Resource order](#resource-order).
 Reserve | RESERVE | Reserves an available resource for currently logged user indefinitely (until that person, or some explicit scripted action, decides to release the resource).
 Unreserve | RESERVE | Un-reserves a resource that may be reserved by some person already. The user can unreserve only own resource. Administrator can unreserve any resource.
 Unlock | UNLOCK | Unlocks a resource that may be or not be locked by some job (or reserved by some user) already.
@@ -811,6 +812,20 @@ Steal lock | STEAL | Reserves a resource that may be or not be locked by some jo
 Reassign | STEAL | Reserves a resource that may be or not be reserved by some person already. Giving it away to currently logged user indefinitely (until that person, or some explicit scripted action, decides to release the resource).
 Reset | UNLOCK | Reset a resource that may be reserved, locked or queued.
 Note | RESERVE | Add or edit resource note.
+
+#### Resource order
+
+New resources are added at the end of the list. Use the *Move up* and *Move down* buttons of a row
+to change the order; the new order is saved immediately.
+
+The order matters when a `lock` asks for a label (or for a group only) with a quantity and the
+default `resourceSelectStrategy: 'sequential'`: the first free matching resources in this order
+are locked. With **Require distinct resources** enabled the order is a preference only.
+The order has no effect on `resourceSelectStrategy: 'random'`, on resources requested by name, or on
+`candidates`, which are tried in the order of the given list.
+
+Resources declared with [Configuration as Code](#configuration-as-code) are put in the order of the
+YAML file each time the configuration is applied, so change the order there for those resources.
 
 ### Labels
 
