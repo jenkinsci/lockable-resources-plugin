@@ -3041,11 +3041,12 @@ public class LockableResourcesManager extends GlobalConfiguration {
             String cause = resource.getLockCauseDetail();
             if (cause == null) continue; // means it is free, not blocked
 
-            currentSize++;
-            if (enabledBlockedCount > 0 && currentSize == enabledBlockedCount) {
+            // print up to enabledBlockedCount causes, and "..." only when another blocked resource is left out
+            if (enabledBlockedCount > 0 && currentSize >= enabledBlockedCount) {
                 buf.append("\n  ...");
                 break;
             }
+            currentSize++;
             buf.append("\n  ").append(cause);
 
             final String queueCause = getQueueCause(resource);
