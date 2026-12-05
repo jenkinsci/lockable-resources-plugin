@@ -113,7 +113,7 @@ class LockStepLabelQuantityOneTest extends LockStepTestBase {
                 "lock(label: 'imx8', quantity: 1) {\n" + "  semaphore 'wait-b4'\n" + "}\n" + "echo 'b4 done'", true));
         WorkflowRun b4 = p4.scheduleBuild2(0).waitForStart();
         j.waitForMessage("[Label: imx8, Quantity: 1] is not free, waiting for execution ...", b4);
-        j.waitForMessage("Found 0 available resource(s). Waiting for correct amount: 1.", b4);
+        j.waitForMessage("Found 0 available resource(s) with label [imx8]. Waiting for correct amount: 1.", b4);
 
         // Release b1 → b4 should proceed
         SemaphoreStep.success("wait-b1/1", null);
