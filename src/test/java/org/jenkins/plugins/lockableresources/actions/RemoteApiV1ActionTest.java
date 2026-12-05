@@ -3,6 +3,7 @@ package org.jenkins.plugins.lockableresources.actions;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
@@ -14,6 +15,7 @@ import java.io.PrintWriter;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.lang.reflect.Method;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.sf.json.JSONObject;
 import org.jenkins.plugins.lockableresources.LockableResource;
@@ -676,6 +678,226 @@ class RemoteApiV1ActionTest {
         assertNotNull(doIndex.getAnnotation(GET.class));
     }
 
+    // -----------------------------------------------------------------------
+    // POST /lease/{lockId}/update
+    // -----------------------------------------------------------------------
+
+    private static String acquireHolding(RemoteApiV1Action action, String resource, String clientId) throws Exception {
+        ResponseCapture acquired = invokeAcquire(
+                action, "{\"lockRequest\":{\"resource\":\"" + resource + "\"},\"clientId\":\"" + clientId + "\"}");
+        assertEquals("ACQUIRED", acquired.json().getString("state"));
+        return acquired.json().getString("lockId");
+    }
+
+    private static LockableResourcesManager exposedServer(String... resources) {
+        LockableResourcesManager manager = LockableResourcesManager.get();
+        manager.setRemoteApiEnabled(true);
+        manager.setExposeLabel("exposed");
+        for (String name : resources) {
+            manager.createResourceWithLabel(name, "exposed");
+        }
+        return manager;
+    }
+
+    @Test
+    void updateContract(JenkinsRule j) throws Exception {
+        LockableResourcesManager manager = LockableResourcesManager.get();
+        String valid = "{\"resource\":\"r1\",\"disabledCause\":\"boom\"}";
+
+        manager.setRemoteApiEnabled(false);
+        assertJsonError(invokeUpdate("lock-1", valid), 403, "REMOTE_API_DISABLED");
+
+        manager.setRemoteApiEnabled(true);
+        assertJsonError(invokeUpdate("lock-1", "not json"), 400, "INVALID_JSON");
+        assertJsonError(invokeUpdate("no-such-lock", valid), 410, "LOCK_NOT_FOUND");
+    }
+
+    @Test
+    void updateDisablesTheResourceTheLockHolds(JenkinsRule j) throws Exception {
+        LockableResourcesManager manager = exposedServer("r1");
+        RemoteApiV1Action action = new RemoteApiV1Action();
+        String lockId = acquireHolding(action, "r1", "client-a");
+
+        // the cause is trimmed, like the step's, and says where it came from
+        assertEquals(
+                204,
+                invokeUpdate(lockId, "{\"resource\":\"r1\",\"disabledCause\":\"  boom  \"}")
+                        .status());
+
+        LockableResource resource = manager.fromName("r1");
+        assertEquals("[remote: client-a] boom", resource.getDisabledCause());
+        assertNotNull(resource.getRemoteLockedBy(), "the holder keeps the resource until it releases it");
+
+        // clients see that the resource is disabled, but not why: the cause is free text, like the note
+        ResponseCapture listed = invokeResources();
+        assertTrue(
+                listed.json().toString().contains("\"disabled\":true"),
+                listed.json().toString());
+        assertFalse(listed.json().toString().contains("boom"), listed.json().toString());
+
+        invokeRelease(lockId);
+        assertTrue(resource.isFree());
+        assertTrue(resource.isDisabled());
+    }
+
+    @Test
+    void updateTakesDisabledCauseAsTheStepDoes(JenkinsRule j) throws Exception {
+        // For the step, "not given" leaves the resource alone, while null and blank mean "enable". The JSON
+        // has to keep exactly that difference - absent is not null here - or a client could not say one of them.
+        LockableResourcesManager manager = exposedServer("r1");
+        String lockId = acquireHolding(new RemoteApiV1Action(), "r1", "client-a");
+        LockableResource resource = manager.fromName("r1");
+        String disable = "{\"resource\":\"r1\",\"disabledCause\":\"boom\"}";
+
+        assertEquals(204, invokeUpdate(lockId, disable).status());
+        assertEquals(204, invokeUpdate(lockId, "{\"resource\":\"r1\"}").status());
+        assertTrue(resource.isDisabled(), "a cause that is not given changes nothing");
+
+        String[] enable = {
+            "{\"resource\":\"r1\",\"disabledCause\":null}",
+            "{\"resource\":\"r1\",\"disabledCause\":\"\"}",
+            "{\"resource\":\"r1\",\"disabledCause\":\"   \"}"
+        };
+        for (String body : enable) {
+            assertEquals(204, invokeUpdate(lockId, disable).status());
+            assertTrue(resource.isDisabled());
+            assertEquals(204, invokeUpdate(lockId, body).status());
+            assertFalse(resource.isDisabled(), body);
+        }
+
+        // a value that is not text is refused instead of being turned into some other cause
+        String[] notACause = {
+            "{\"resource\":\"r1\",\"disabledCause\":5}",
+            "{\"resource\":\"r1\",\"disabledCause\":true}",
+            "{\"resource\":\"r1\",\"disabledCause\":{\"a\":1}}",
+            "{\"resource\":\"r1\",\"disabledCause\":[\"x\"]}"
+        };
+        for (String body : notACause) {
+            assertJsonError(invokeUpdate(lockId, body), 400, "INVALID_FIELD_VALUE");
+            assertFalse(resource.isDisabled(), body);
+        }
+    }
+
+    @Test
+    void updateAppliesTheOtherOptionsAsTheStepDoes(JenkinsRule j) throws Exception {
+        LockableResourcesManager manager = exposedServer("r1");
+        String lockId = acquireHolding(new RemoteApiV1Action(), "r1", "client-a");
+        LockableResource resource = manager.fromName("r1");
+
+        assertEquals(
+                204,
+                invokeUpdate(lockId, "{\"resource\":\"r1\",\"addLabels\":\"a b\",\"setNote\":\"checked\"}")
+                        .status());
+        assertEquals(List.of("exposed", "a", "b"), resource.getLabelsAsList());
+        assertEquals("checked", resource.getNote());
+
+        assertEquals(
+                204,
+                invokeUpdate(lockId, "{\"resource\":\"r1\",\"removeLabels\":\"a\"}")
+                        .status());
+        assertEquals(List.of("exposed", "b"), resource.getLabelsAsList());
+
+        assertEquals(
+                204,
+                invokeUpdate(lockId, "{\"resource\":\"r1\",\"setLabels\":\"exposed c\"}")
+                        .status());
+        assertEquals(List.of("exposed", "c"), resource.getLabelsAsList());
+
+        // createResource is a no-op for a resource that exists - and one the lock holds always does
+        assertEquals(
+                204,
+                invokeUpdate(lockId, "{\"resource\":\"r1\",\"createResource\":true,\"setNote\":\"again\"}")
+                        .status());
+        assertEquals("again", resource.getNote());
+    }
+
+    @Test
+    void updateRefusesWhatTheStepRefuses(JenkinsRule j) throws Exception {
+        LockableResourcesManager manager = exposedServer("r1");
+        String lockId = acquireHolding(new RemoteApiV1Action(), "r1", "client-a");
+
+        // the step's rules on how options combine
+        assertJsonError(
+                invokeUpdate(lockId, "{\"resource\":\"r1\",\"setLabels\":\"a\",\"addLabels\":\"b\"}"),
+                400,
+                "INVALID_REQUEST");
+        assertJsonError(
+                invokeUpdate(lockId, "{\"resource\":\"r1\",\"createResource\":true,\"deleteResource\":true}"),
+                400,
+                "INVALID_REQUEST");
+        assertJsonError(
+                invokeUpdate(lockId, "{\"resource\":\"r1\",\"deleteResource\":true,\"setNote\":\"n\"}"),
+                400,
+                "INVALID_REQUEST");
+
+        // and what the step fails with on this resource: it is locked, so it can not be deleted
+        ResponseCapture delete = invokeUpdate(lockId, "{\"resource\":\"r1\",\"deleteResource\":true}");
+        assertJsonError(delete, 409, "UPDATE_REJECTED");
+        assertTrue(
+                delete.json().getString("message").contains("currently locked"),
+                delete.json().toString());
+        assertNotNull(manager.fromName("r1"));
+
+        // types are not guessed: a boolean is a JSON boolean, a text is a string
+        assertJsonError(
+                invokeUpdate(lockId, "{\"resource\":\"r1\",\"deleteResource\":\"true\"}"), 400, "INVALID_FIELD_VALUE");
+        assertJsonError(invokeUpdate(lockId, "{\"resource\":\"r1\",\"setNote\":5}"), 400, "INVALID_FIELD_VALUE");
+        assertEquals("", manager.fromName("r1").getNote());
+    }
+
+    @Test
+    void updateRefusesAFieldItDoesNotKnow(JenkinsRule j) throws Exception {
+        // Ignoring it would report success for a change that never happened - say an option of a newer
+        // updateLock that this server does not have yet.
+        LockableResourcesManager manager = exposedServer("r1");
+        String lockId = acquireHolding(new RemoteApiV1Action(), "r1", "client-a");
+
+        ResponseCapture response = invokeUpdate(
+                lockId, "{\"resource\":\"r1\",\"disabledCause\":\"boom\",\"somethingNew\":1,\"otherNew\":2}");
+
+        assertJsonError(response, 400, "UNSUPPORTED_FIELD");
+        assertTrue(
+                response.json().getString("message").contains("somethingNew, otherNew"),
+                response.json().toString());
+        assertFalse(manager.fromName("r1").isDisabled(), "nothing may change when a field is refused");
+    }
+
+    @Test
+    void updateNeedsTheNameOfTheResource(JenkinsRule j) throws Exception {
+        LockableResourcesManager manager = exposedServer("r1");
+        String lockId = acquireHolding(new RemoteApiV1Action(), "r1", "client-a");
+
+        String[] noResource = {
+            "{\"disabledCause\":\"boom\"}",
+            "{\"resource\":null,\"disabledCause\":\"boom\"}",
+            "{\"resource\":\"  \",\"disabledCause\":\"boom\"}"
+        };
+        for (String body : noResource) {
+            assertJsonError(invokeUpdate(lockId, body), 400, "MISSING_RESOURCE");
+        }
+        assertFalse(manager.fromName("r1").isDisabled());
+    }
+
+    @Test
+    void updateOnlyReachesWhatTheLockHolds(JenkinsRule j) throws Exception {
+        LockableResourcesManager manager = exposedServer("r1", "r2");
+        String lockId = acquireHolding(new RemoteApiV1Action(), "r1", "client-a");
+
+        assertJsonError(
+                invokeUpdate(lockId, "{\"resource\":\"r2\",\"disabledCause\":\"boom\"}"), 404, "RESOURCE_NOT_HELD");
+        assertFalse(manager.fromName("r2").isDisabled(), "r2 is exposed, but this lock does not hold it");
+
+        // a remote request never creates a resource on the server
+        assertJsonError(
+                invokeUpdate(lockId, "{\"resource\":\"brand-new\",\"createResource\":true}"), 404, "RESOURCE_NOT_HELD");
+        assertNull(manager.fromName("brand-new"));
+
+        invokeRelease(lockId);
+        assertJsonError(
+                invokeUpdate(lockId, "{\"resource\":\"r1\",\"disabledCause\":\"boom\"}"), 410, "LOCK_NOT_FOUND");
+        assertFalse(manager.fromName("r1").isDisabled());
+    }
+
     private static ResponseCapture invokeAcquire(RemoteApiV1Action action, String body) throws Exception {
         StaplerRequest2 req = mockJsonRequest(body);
         ResponseCapture response = new ResponseCapture();
@@ -704,6 +926,12 @@ class RemoteApiV1ActionTest {
     private static ResponseCapture invokeRelease(String lockId) throws Exception {
         ResponseCapture response = new ResponseCapture();
         new RemoteApiV1Action.LeaseResource(lockId).doRelease(mock(StaplerRequest2.class), response.response());
+        return response;
+    }
+
+    private static ResponseCapture invokeUpdate(String lockId, String body) throws Exception {
+        ResponseCapture response = new ResponseCapture();
+        new RemoteApiV1Action.LeaseResource(lockId).doUpdate(mockJsonRequest(body), response.response());
         return response;
     }
 

@@ -12,6 +12,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -29,26 +31,35 @@ import java.util.concurrent.atomic.AtomicReference;
  * flags: {@code queueFor(3)} means "the next three status polls report QUEUED, then it is acquired",
  * which is the shape the interesting client paths actually respond to.
  *
- * <p>Fixed to a single lock id, {@code lock-1}. Nothing here needs two in flight at once, and the
- * URL routing is much clearer for it.
+ * <p>Each fixture hands out a single lock id, {@code lock-1} unless it is given another. A test that holds
+ * locks on two servers runs two fixtures with two ids, as two real servers would never hand out the same one;
+ * the URL routing stays clear either way.
  */
 public final class RemoteServerFixture {
 
+    /** The lock id a fixture answers with unless it is given another one. */
     public static final String LOCK_ID = "lock-1";
+
+    /** The one lock id this server hands out; two fixtures in one test need two different ones. */
+    private final String lockId;
 
     public final AtomicInteger acquireRequests = new AtomicInteger();
     public final AtomicInteger statusRequests = new AtomicInteger();
     public final AtomicInteger releaseRequests = new AtomicInteger();
     public final AtomicInteger heartbeatRequests = new AtomicInteger();
     public final AtomicInteger resourcesRequests = new AtomicInteger();
+    public final AtomicInteger updateRequests = new AtomicInteger();
 
     public final AtomicReference<String> lastAcquireBody = new AtomicReference<>();
     public final AtomicReference<String> lastAcquireRawBody = new AtomicReference<>();
     public final AtomicReference<String> lastAuthorizationHeader = new AtomicReference<>();
+    public final AtomicReference<String> lastUpdateBody = new AtomicReference<>();
+    /** Every update body, in the order they arrived. */
+    public final List<String> updateBodies = new CopyOnWriteArrayList<>();
 
     private final AtomicInteger pausedAcquires = new AtomicInteger();
     private int acquireResponseStatus = 202;
-    private String acquireResponseBody = "{\"lockId\":\"" + LOCK_ID + "\"}";
+    private String acquireResponseBody;
 
     /** Polls still to be answered QUEUED before the lock is reported as acquired. */
     private final AtomicInteger queuedPolls = new AtomicInteger();
@@ -57,15 +68,34 @@ public final class RemoteServerFixture {
 
     private int statusFailureStatus = 500;
     private String statusFailureBody = "{\"errorCode\":\"BOOM\",\"message\":\"scripted failure\"}";
-    private String acquireStatusResponse = "{\"lockId\":\"" + LOCK_ID + "\",\"state\":\"ACQUIRED\"}";
+    private String acquireStatusResponse;
 
     private int heartbeatStatus = 204;
     private String heartbeatBody = "";
+
+    private int updateStatus = 204;
+    private String updateBody = "";
+    /** False plays a server of an older plugin, which has no {@code /update} route at all. */
+    private boolean updateSupported = true;
 
     private int resourcesStatus = 200;
     private String resourcesBody = "{\"acceptNewAcquires\":true,\"resources\":[]}";
 
     private HttpServer server;
+
+    public RemoteServerFixture() {
+        this(LOCK_ID);
+    }
+
+    public RemoteServerFixture(String lockId) {
+        this.lockId = lockId;
+        this.acquireResponseBody = "{\"lockId\":\"" + lockId + "\"}";
+        this.acquireStatusResponse = "{\"lockId\":\"" + lockId + "\",\"state\":\"ACQUIRED\"}";
+    }
+
+    public String lockId() {
+        return lockId;
+    }
 
     // -----------------------------------------------------------------------
     // Scripting
@@ -97,7 +127,7 @@ public final class RemoteServerFixture {
     /** Ends the request in a terminal state, the way a server reports a timeout or a skip. */
     public void terminal(String state, String errorCode) {
         this.acquireStatusResponse =
-                "{\"lockId\":\"" + LOCK_ID + "\",\"state\":\"" + state + "\",\"errorCode\":\"" + errorCode + "\"}";
+                "{\"lockId\":\"" + lockId + "\",\"state\":\"" + state + "\",\"errorCode\":\"" + errorCode + "\"}";
     }
 
     /**
@@ -120,6 +150,16 @@ public final class RemoteServerFixture {
         this.heartbeatBody = body;
     }
 
+    public void setUpdateResponse(int status, String body) {
+        this.updateStatus = status;
+        this.updateBody = body;
+    }
+
+    /** Call before {@link #start()}: a server that does not know {@code /update} answers it with a bare 404. */
+    public void setUpdateSupported(boolean supported) {
+        this.updateSupported = supported;
+    }
+
     public void setResourcesResponse(int status, String body) {
         this.resourcesStatus = status;
         this.resourcesBody = body;
@@ -131,12 +171,19 @@ public final class RemoteServerFixture {
 
     public void start() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/lockable-resources/remote/v1/acquire", new AcquireHandler());
-        server.createContext("/lockable-resources/remote/v1/acquire/" + LOCK_ID, new AcquireStatusHandler());
-        server.createContext("/lockable-resources/remote/v1/lease/" + LOCK_ID + "/release", new ReleaseHandler());
-        server.createContext("/lockable-resources/remote/v1/lease/" + LOCK_ID + "/heartbeat", new HeartbeatHandler());
-        server.createContext("/lockable-resources/remote/v1/resources", new ResourcesHandler());
+        createContexts();
         server.start();
+    }
+
+    private void createContexts() {
+        server.createContext("/lockable-resources/remote/v1/acquire", new AcquireHandler());
+        server.createContext("/lockable-resources/remote/v1/acquire/" + lockId, new AcquireStatusHandler());
+        server.createContext("/lockable-resources/remote/v1/lease/" + lockId + "/release", new ReleaseHandler());
+        server.createContext("/lockable-resources/remote/v1/lease/" + lockId + "/heartbeat", new HeartbeatHandler());
+        if (updateSupported) {
+            server.createContext("/lockable-resources/remote/v1/lease/" + lockId + "/update", new UpdateHandler());
+        }
+        server.createContext("/lockable-resources/remote/v1/resources", new ResourcesHandler());
     }
 
     /**
@@ -150,11 +197,7 @@ public final class RemoteServerFixture {
         int port = server.getAddress().getPort();
         server.stop(0);
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
-        server.createContext("/lockable-resources/remote/v1/acquire", new AcquireHandler());
-        server.createContext("/lockable-resources/remote/v1/acquire/" + LOCK_ID, new AcquireStatusHandler());
-        server.createContext("/lockable-resources/remote/v1/lease/" + LOCK_ID + "/release", new ReleaseHandler());
-        server.createContext("/lockable-resources/remote/v1/lease/" + LOCK_ID + "/heartbeat", new HeartbeatHandler());
-        server.createContext("/lockable-resources/remote/v1/resources", new ResourcesHandler());
+        createContexts();
         server.start();
     }
 
@@ -192,7 +235,7 @@ public final class RemoteServerFixture {
             // test does not have to spell out what the server would have derived anyway.
             String variable = extractString(body, "variable");
             if (variable != null && resource != null && acquireStatusResponse.contains("\"state\":\"ACQUIRED\"")) {
-                acquireStatusResponse = "{\"lockId\":\"" + LOCK_ID + "\",\"state\":\"ACQUIRED\","
+                acquireStatusResponse = "{\"lockId\":\"" + lockId + "\",\"state\":\"ACQUIRED\","
                         + "\"lockEnvVars\":{"
                         + "\"" + variable + "\":\"" + resource + "\","
                         + "\"" + variable + "0\":\"" + resource + "\""
@@ -211,7 +254,7 @@ public final class RemoteServerFixture {
                 return;
             }
             if (queuedPolls.getAndUpdate(n -> n > 0 ? n - 1 : 0) > 0) {
-                sendJson(exchange, 200, "{\"lockId\":\"" + LOCK_ID + "\",\"state\":\"QUEUED\"}");
+                sendJson(exchange, 200, "{\"lockId\":\"" + lockId + "\",\"state\":\"QUEUED\"}");
                 return;
             }
             sendJson(exchange, 200, acquireStatusResponse);
@@ -237,6 +280,23 @@ public final class RemoteServerFixture {
                 return;
             }
             sendJson(exchange, heartbeatStatus, heartbeatBody);
+        }
+    }
+
+    private final class UpdateHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            updateRequests.incrementAndGet();
+            lastAuthorizationHeader.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            lastUpdateBody.set(body);
+            updateBodies.add(body);
+            if (updateStatus == 204) {
+                exchange.sendResponseHeaders(204, -1);
+                exchange.close();
+                return;
+            }
+            sendJson(exchange, updateStatus, updateBody);
         }
     }
 
