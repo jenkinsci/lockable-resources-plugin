@@ -224,8 +224,9 @@ preferences, not guarantees of a uniformly random complete assignment.
 
 `findLockableResources(label: ...)` returns the local resources matching a
 label (same label syntax as `lock`) as a list of maps with `name`, `labels`,
-`group`, `description`, `note` and `properties` (a map of property name to
-value), so the list can be built in the Pipeline. The optional `group`
+`group`, `description`, `note`, `properties` (a map of property name to
+value) and `disabled` (`true` when the resource is disabled), so the list can
+be built in the Pipeline. Disabled resources are returned too. The optional `group`
 parameter returns only the resources of that group
 (`findLockableResources(label: 'nwcard:1', group: 'plc')`); without it,
 matching resources of every group are returned.

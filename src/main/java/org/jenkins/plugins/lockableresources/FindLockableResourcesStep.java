@@ -73,8 +73,10 @@ public class FindLockableResourcesStep extends Step implements Serializable {
 
     /**
      * Returns one map per local resource matching {@code label} (same label expression syntax as {@code lock}), with
-     * the keys {@code name}, {@code labels}, {@code group}, {@code description}, {@code note} and {@code properties}
-     * (a map of property name to value). When {@code group} is not blank, only resources of that group are returned.
+     * the keys {@code name}, {@code labels}, {@code group}, {@code description}, {@code note}, {@code properties}
+     * (a map of property name to value) and {@code disabled} ({@code true} when the resource is disabled). Disabled
+     * resources are returned too, so that the caller can decide. When {@code group} is not blank, only resources of
+     * that group are returned.
      */
     @NonNull
     static List<Map<String, Object>> find(@NonNull String label, @CheckForNull String group) {
@@ -97,6 +99,7 @@ public class FindLockableResourcesStep extends Step implements Serializable {
                 }
             }
             entry.put("properties", properties);
+            entry.put("disabled", resource.isDisabled());
             found.add(entry);
         }
         return found;

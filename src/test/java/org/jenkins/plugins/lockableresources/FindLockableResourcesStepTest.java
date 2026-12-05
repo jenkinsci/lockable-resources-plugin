@@ -49,6 +49,7 @@ class FindLockableResourcesStepTest {
         expected.put("description", "second card");
         expected.put("note", "spare");
         expected.put("properties", Map.of());
+        expected.put("disabled", false);
         assertEquals(List.of(expected), FindLockableResourcesStep.find("nwcard:2"));
 
         WorkflowRun b1 = run(j, """
@@ -59,7 +60,7 @@ class FindLockableResourcesStepTest {
                 """);
         j.assertBuildStatusSuccess(b1);
         j.assertLogContains("size=1", b1);
-        j.assertLogContains("keys=[name, labels, group, description, note, properties]", b1);
+        j.assertLogContains("keys=[name, labels, group, description, note, properties, disabled]", b1);
         j.assertLogContains("found=resource2|[nwcard:1, nwcard:2]|common|second card|spare", b1);
     }
 
@@ -89,6 +90,31 @@ class FindLockableResourcesStepTest {
         j.assertBuildStatusSuccess(b1);
         j.assertLogContains("props=[resource1=[:], resource2=[IP:10.0.0.2, PORT:4711]]", b1);
         j.assertLogContains("ip=10.0.0.2", b1);
+    }
+
+    @Test
+    @Issue("690")
+    void returnsDisabledState(JenkinsRule j) throws Exception {
+        createResources();
+        LockableResourcesManager.get().fromName("resource2").setDisabledCause("broken");
+
+        List<Map<String, Object>> found = FindLockableResourcesStep.find("nwcard:1");
+        assertEquals(false, found.get(0).get("disabled"));
+        assertEquals(true, found.get(1).get("disabled"));
+
+        WorkflowRun b1 = run(j, """
+                def found = findLockableResources(label: 'nwcard:1')
+                echo "disabled=${found.collect { r -> r.name + '=' + r.disabled }}"
+                echo "usable=${found.findAll { r -> !r.disabled }*.name}"
+                echo "hasCause=${found[1].containsKey('disabledCause')}"
+                """);
+        j.assertBuildStatusSuccess(b1);
+        j.assertLogContains("disabled=[resource1=false, resource2=true]", b1);
+        j.assertLogContains("usable=[resource1]", b1);
+        j.assertLogContains("hasCause=false", b1);
+        assertTrue(
+                ScriptApproval.get().getPendingSignatures().isEmpty(),
+                Arrays.toString(ScriptApproval.get().getPendingSignatures().toArray()));
     }
 
     @Test

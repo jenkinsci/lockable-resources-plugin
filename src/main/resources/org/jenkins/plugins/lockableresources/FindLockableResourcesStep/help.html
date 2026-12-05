@@ -10,7 +10,12 @@
     <li><code>description</code></li>
     <li><code>note</code></li>
     <li><code>properties</code> (map of property name to value)</li>
+    <li><code>disabled</code> (<code>true</code> when the resource is disabled)</li>
   </ul>
+  <p>
+    Disabled resources are returned too. Leave them out with
+    <code>findAll { r -&gt; !r.disabled }</code> when they shall not be used.
+  </p>
   <p>
     Only resources on this controller are returned; resources of remote servers are not.
     Set <code>group</code> to return only the resources of that group.
