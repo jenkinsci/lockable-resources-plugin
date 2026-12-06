@@ -1,0 +1,163 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/jenkinsci/lockable-resources-plugin/blob/master/src/doc/api/lockable-resources-api.schema.json",
+  "title": "Lockable resources API",
+  "description": "Response of GET <JENKINS_URL>/lockable-resources/api/json. Needs the Lockable Resources/View permission. Fields not listed here may appear and are not part of this schema.",
+  "type": "object",
+  "required": ["resources"],
+  "properties": {
+    "resources": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/resource" }
+    }
+  },
+  "definitions": {
+    "nullableString": { "type": ["string", "null"] },
+    "nullableMillis": {
+      "description": "Epoch milliseconds, or null.",
+      "type": ["integer", "null"]
+    },
+    "resource": {
+      "type": "object",
+      "required": [
+        "name",
+        "description",
+        "note",
+        "labelsAsList",
+        "properties",
+        "state",
+        "lockedBy",
+        "reservedBy",
+        "reservedTimestamp",
+        "stats"
+      ],
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "$ref": "#/definitions/nullableString" },
+        "note": { "$ref": "#/definitions/nullableString" },
+        "group": { "$ref": "#/definitions/nullableString" },
+        "labels": { "$ref": "#/definitions/nullableString" },
+        "labelsAsList": { "type": "array", "items": { "type": "string" } },
+        "properties": {
+          "description": "Name/value pairs configured on the resource.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "value"],
+            "properties": {
+              "name": { "$ref": "#/definitions/nullableString" },
+              "value": { "$ref": "#/definitions/nullableString" }
+            }
+          }
+        },
+        "state": {
+          "description": "Checked in this order: RESERVED, LOCKED, QUEUED (reserved for a queued freestyle build), DISABLED, otherwise FREE.",
+          "enum": ["FREE", "RESERVED", "LOCKED", "QUEUED", "DISABLED"]
+        },
+        "lockedBy": {
+          "description": "Holder of the lock, or null when the resource is not locked.",
+          "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/lockHolder" }]
+        },
+        "reservedBy": { "$ref": "#/definitions/nullableString" },
+        "reservedTimestamp": {
+          "description": "When the resource was reserved or locked by a build, in epoch milliseconds, or null.",
+          "$ref": "#/definitions/nullableMillis"
+        },
+        "free": { "type": "boolean" },
+        "locked": { "type": "boolean" },
+        "reserved": { "type": "boolean" },
+        "disabled": { "type": "boolean" },
+        "ephemeral": { "type": "boolean" },
+        "stolen": { "type": "boolean" },
+        "buildName": { "$ref": "#/definitions/nullableString" },
+        "lockCause": { "$ref": "#/definitions/nullableString" },
+        "stats": { "$ref": "#/definitions/stats" }
+      }
+    },
+    "lockHolder": {
+      "type": "object",
+      "required": ["remote", "build", "url", "clientId", "since"],
+      "properties": {
+        "remote": {
+          "description": "true when a client of the remote lock API holds the resource, false for a build of this controller.",
+          "type": "boolean"
+        },
+        "build": {
+          "description": "Full display name of the holding build (its id when the build no longer exists). null for a remote holder.",
+          "$ref": "#/definitions/nullableString"
+        },
+        "url": {
+          "description": "URL of the holding build, relative to the Jenkins root URL. null for a remote holder or a deleted build.",
+          "$ref": "#/definitions/nullableString"
+        },
+        "clientId": {
+          "description": "Client id the remote holder sent with its request. null for a build, or when the client sent none.",
+          "$ref": "#/definitions/nullableString"
+        },
+        "since": {
+          "description": "When the holder got the resource, or null when not known (e.g. a remote lock after a restart).",
+          "$ref": "#/definitions/nullableMillis"
+        }
+      },
+      "if": { "properties": { "remote": { "const": true } } },
+      "then": { "properties": { "build": { "type": "null" }, "url": { "type": "null" } } },
+      "else": { "properties": { "build": { "type": "string" }, "clientId": { "type": "null" } } }
+    },
+    "stats": {
+      "description": "Counted in memory since countingSince (plugin start). Not persisted; a restart starts from zero.",
+      "type": "object",
+      "required": [
+        "lockCount",
+        "unlockCount",
+        "totalLockMillis",
+        "averageLockMillis",
+        "queuedLockCount",
+        "totalQueueWaitMillis",
+        "averageQueueWaitMillis",
+        "countingSince"
+      ],
+      "properties": {
+        "lockCount": {
+          "description": "Holds (by a build or a remote client) that started since countingSince.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "unlockCount": {
+          "description": "Of those holds, the ones that have ended.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalLockMillis": {
+          "description": "Sum of the durations of the ended holds. A hold includes a release delay and every block of a shared hold.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "averageLockMillis": {
+          "description": "totalLockMillis / unlockCount, or 0 when no hold has ended.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "queuedLockCount": {
+          "description": "Acquisitions that had to wait in the lockable resources queue (lock steps and remote lock requests). Acquisitions that got the resource right away and freestyle builds are not counted.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalQueueWaitMillis": {
+          "description": "Sum of the queue waits of those acquisitions.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "averageQueueWaitMillis": {
+          "description": "totalQueueWaitMillis / queuedLockCount, or 0 when nothing waited.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "countingSince": {
+          "description": "Epoch milliseconds when the counting started.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

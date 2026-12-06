@@ -804,7 +804,84 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
     }
 
     public void setRemoteLockedBy(String lockId) {
+        String previous = this.remoteLockedBy;
         this.remoteLockedBy = lockId;
+        holderChanged(previous, lockId);
+    }
+
+    /**
+     * State of the resource, in the order the resources page uses: reserved, locked, queued, disabled,
+     * otherwise free.
+     */
+    @NonNull
+    @Exported
+    public State getState() {
+        if (isReserved()) {
+            return State.RESERVED;
+        }
+        if (isLocked()) {
+            return State.LOCKED;
+        }
+        if (isQueued()) {
+            return State.QUEUED;
+        }
+        if (isDisabled()) {
+            return State.DISABLED;
+        }
+        return State.FREE;
+    }
+
+    /**
+     * Who holds the lock on this resource: a build or a remote client.
+     *
+     * @return the holder, or null when the resource is not locked
+     */
+    @CheckForNull
+    @Exported
+    public LockHolder getLockedBy() {
+        if (remoteLockedBy != null) {
+            RemoteLockRecord record = getRemoteLockRecord();
+            String clientId = record == null ? null : record.getClientId();
+            long acquiredAt = record == null ? 0L : record.getAcquiredAt();
+            return new LockHolder(true, null, null, clientId, acquiredAt > 0 ? acquiredAt : null);
+        }
+        if (!isLocked()) {
+            return null;
+        }
+        Run<?, ?> lockBuild = getBuild();
+        Date since = getReservedTimestamp();
+        return new LockHolder(
+                false,
+                lockBuild != null ? lockBuild.getFullDisplayName() : buildExternalizableId,
+                lockBuild != null ? lockBuild.getUrl() : null,
+                null,
+                since != null ? since.getTime() : null);
+    }
+
+    /** Lock statistics of this resource since the plugin started. */
+    @NonNull
+    @Exported
+    public LockStatistics getStats() {
+        LockStatisticsRecorder recorder = LockStatisticsRecorder.current();
+        return recorder != null ? recorder.get(name) : new LockStatistics(0, 0, 0, 0, 0, 0);
+    }
+
+    /** Records the start and end of holds for {@link #getStats()}. */
+    private void holderChanged(@CheckForNull String previousHolder, @CheckForNull String newHolder) {
+        if (Objects.equals(previousHolder, newHolder)) {
+            return;
+        }
+        LockStatisticsRecorder recorder = LockStatisticsRecorder.current();
+        if (recorder == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (previousHolder != null) {
+            recorder.released(name, now);
+        }
+        if (newHolder != null) {
+            recorder.acquired(name, now);
+        }
     }
 
     /**
@@ -935,6 +1012,7 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
     // ---------------------------------------------------------------------------
     public void setBuild(@Nullable Run<?, ?> lockedBy) {
 
+        String previousHolder = this.buildExternalizableId;
         this.build = lockedBy;
         // a new lock, or any unlock (release, reset, UI), ends a pending delayed release
         this.releaseAt = 0;
@@ -948,6 +1026,7 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
         }
         // A new (or no) holder replaces any share of the previous hold.
         clearShare();
+        holderChanged(previousHolder, this.buildExternalizableId);
     }
 
     // ---------------------------------------------------------------------------
@@ -1291,6 +1370,15 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
             if (other.name != null) return false;
         } else if (!name.equals(other.name)) return false;
         return true;
+    }
+
+    /** State of a resource as reported by {@link #getState()}. */
+    public enum State {
+        FREE,
+        RESERVED,
+        LOCKED,
+        QUEUED,
+        DISABLED
     }
 
     @Extension
