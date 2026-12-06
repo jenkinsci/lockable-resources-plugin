@@ -1742,7 +1742,8 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 entry,
                 nextContext.getShareId(),
                 nextContext.getOnReleaseDelay(),
-                nextContext.getOnCancelDelay());
+                nextContext.getOnCancelDelay(),
+                nextContext.getQueuedAtMillis());
     }
 
     private boolean proceedRemoteEntry(@NonNull RemoteQueueEntry entry) {

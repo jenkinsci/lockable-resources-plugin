@@ -85,6 +85,11 @@ public class QueuedContextStruct implements Serializable {
 
     private long onCancelDelay = 0;
 
+    /*
+     * Time (epoch millis) when the lock request was queued. 0 for entries saved by older versions.
+     */
+    private long queuedAtMillis = 0;
+
     // cached candidates
     public transient List<String> candidates = null;
 
@@ -186,6 +191,7 @@ public class QueuedContextStruct implements Serializable {
         this.timeoutForAllocateResource = timeoutForAllocateResource;
         this.timeoutUnit = timeoutUnit != null ? timeoutUnit : "MINUTES";
         this.id = UUID.randomUUID().toString();
+        this.queuedAtMillis = System.currentTimeMillis();
 
         // Pre-compute deadline once to avoid repeated calculation on every queue check
         if (timeoutForAllocateResource > 0) {
@@ -334,6 +340,15 @@ public class QueuedContextStruct implements Serializable {
     @Restricted(NoExternalUse.class)
     public long getOnCancelDelay() {
         return this.onCancelDelay;
+    }
+
+    /**
+     * Time (epoch millis) when the lock request was queued, or 0 when it is unknown because the entry
+     * was saved by a plugin version that did not record it.
+     */
+    @Restricted(NoExternalUse.class)
+    public long getQueuedAtMillis() {
+        return this.queuedAtMillis;
     }
 
     @Restricted(NoExternalUse.class)
