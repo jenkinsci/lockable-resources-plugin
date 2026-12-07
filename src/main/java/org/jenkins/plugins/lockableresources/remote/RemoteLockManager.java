@@ -258,8 +258,8 @@ public class RemoteLockManager extends PeriodicWork {
      * release; an ACQUIRED and a STALE lock both qualify, as they do for release. The check and the change happen
      * under {@code syncResources}, where release decides too, so a release can not slip in between them.
      *
-     * <p>A disabled cause is stored as {@code [remote: <clientId>] <cause>} (the step is changed in place),
-     * because a remote client has no user name to show as the one who disabled the resource.
+     * <p>A disabled cause is stored as {@code [remote: <clientId>] <cause>} (the step is changed in place), so
+     * that the server's page shows which client disabled the resource.
      *
      * @throws IllegalStateException when the update can not be applied, as for the step (deleting a resource that
      *     is in use, for one)
