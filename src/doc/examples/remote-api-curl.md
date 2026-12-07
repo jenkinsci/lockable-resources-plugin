@@ -214,7 +214,8 @@ curl -s -u "${USER}:${TOKEN}" \
 A job that finds the resource it holds broken can disable it before it releases it, so that the next
 waiter does not get a resource nobody has looked at. The resource stays disabled after the release, until
 it is enabled again (the *Enable* button on the server's lockable resources page, or an update with
-`"disabledCause": null` from a later holder).
+`"disabledCause": null` from a later holder). The user needs the **Lockable Resources / Disable** permission
+for it, besides *RemoteUse*.
 
 ```bash
 # while holding LOCK_ID, and before releasing it
@@ -226,7 +227,7 @@ curl -s -u "${USER}:${TOKEN}" \
 ```
 
 The server stores the cause as `[remote: my-script] flashing failed in job 42`, with the `clientId` of the
-acquire request, because a remote client has no Jenkins user name to show. A waiter that was already in
+acquire request, so that its page shows which client disabled the resource. A waiter that was already in
 the queue when the resource was disabled does not get it either: nothing is handed out between the
 disable and the release.
 
@@ -367,6 +368,10 @@ A value of the wrong type is refused rather than read as something else.
 What a request can not do is name a resource that the lock does not hold, so it never creates a resource on
 the server. The lock keeps the resource until it is released, in `ACQUIRED` as well as in `STALE`, like release.
 
+Besides *RemoteUse*, the user needs the permission that the same change needs on the server's *Lockable
+Resources* page: *Disable* for `disabledCause`, *Configure* for `setLabels`, `addLabels`, `removeLabels`,
+`createResource` and `deleteResource`, *Reserve* for `setNote`. It is checked before the lock is looked at.
+
 Response: `204 No Content` on success.
 
 | HTTP | errorCode | Meaning |
@@ -377,6 +382,7 @@ Response: `204 No Content` on success.
 | 400 | `INVALID_FIELD_VALUE` | A field has a value of the wrong type (a boolean that is not `true`/`false`, a text that is not a string) |
 | 400 | `INVALID_REQUEST` | The options do not go together, by the rules of the step (`setLabels` with `addLabels`, `deleteResource` with other options, ...) |
 | 403 | `REMOTE_API_DISABLED` | Remote API not enabled on server |
+| 403 | `MISSING_PERMISSION` | The user lacks the permission for one of the options; the message names it, e.g. `Lockable Resources/Disable (disabledCause)`. Nothing is changed |
 | 404 | `RESOURCE_NOT_HELD` | The lock is active, but it does not hold `resource` |
 | 409 | `UPDATE_REJECTED` | The step would fail the same way, e.g. `deleteResource` on the resource, which is locked |
 | 410 | `LOCK_NOT_FOUND` | The lock is unknown, still queued or already released |

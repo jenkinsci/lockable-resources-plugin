@@ -38,7 +38,7 @@ permissions:
 | Steal lock              | Lockable Resources/Steal                       | locked and enabled              |
 | Force release remote lock | Lockable Resources/Unlock                    | locked by a remote client       |
 | Reset                   | Lockable Resources/Unlock                      | queued                          |
-| Disable / Enable        | Lockable Resources/Configure                   | always                          |
+| Disable / Enable        | Lockable Resources/Disable                     | always                          |
 | Edit                    | Lockable Resources/Configure                   | always                          |
 
 **Edit** opens the same dialog as the edit button in the table, for the description,
