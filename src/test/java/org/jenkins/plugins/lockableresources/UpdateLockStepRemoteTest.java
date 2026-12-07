@@ -5,10 +5,17 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.cloudbees.plugins.credentials.CredentialsScope;
+import com.cloudbees.plugins.credentials.SystemCredentialsProvider;
+import com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl;
 import hudson.model.Result;
+import hudson.model.User;
 import java.util.List;
 import java.util.function.BooleanSupplier;
+import jenkins.model.Jenkins;
+import jenkins.security.ApiTokenProperty;
 import net.sf.json.JSONObject;
+import org.jenkins.plugins.lockableresources.actions.LockableResourcesRootAction;
 import org.jenkins.plugins.lockableresources.remote.RemoteServerFixture;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
@@ -16,6 +23,7 @@ import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 import org.jenkinsci.plugins.workflow.test.steps.SemaphoreStep;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.MockAuthorizationStrategy;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
 /**
@@ -489,6 +497,50 @@ class UpdateLockStepRemoteTest {
         assertEquals("[remote: client-a] broken", remote.getDisabledCause());
         j.assertLogContains("REFUSED delete while held: ", run);
         j.assertLogContains("is currently locked or queued and cannot be deleted", run);
+    }
+
+    @Test
+    void theServerChecksThePermissionOfTheClientsUser(JenkinsRule j) throws Exception {
+        // The client authenticates with a user's API token, and the server checks for that user what its resources
+        // page checks for the same change: without Disable the step fails and the resource stays enabled.
+        LockableResourcesManager manager = selfServer(j, "plc-01");
+        j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+        j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy()
+                .grant(Jenkins.READ, LockableResourcesRootAction.REMOTE)
+                .everywhere()
+                .to("lr-client"));
+        String token = User.getById("lr-client", true)
+                .getProperty(ApiTokenProperty.class)
+                .generateNewToken("remote client")
+                .plainValue;
+        SystemCredentialsProvider.getInstance()
+                .getCredentials()
+                .add(new UsernamePasswordCredentialsImpl(
+                        CredentialsScope.GLOBAL, "lr-client-token", "server user", "lr-client", token));
+        manager.setRemotes(List.of(new RemoteConnection("self", j.getURL().toString(), "lr-client-token")));
+        String script = ATTEMPT + """
+                lock(resource: 'plc-01', serverId: 'self') {
+                    attempt('disable') {
+                        updateLock(serverId: 'self', resource: 'plc-01', disabledCause: 'broken')
+                    }
+                }
+                """;
+
+        WorkflowRun refused = run(j, "refused", script);
+        j.assertBuildStatusSuccess(j.waitForCompletion(refused));
+        j.assertLogContains("REFUSED disable: ", refused);
+        j.assertLogContains("errorCode=MISSING_PERMISSION", refused);
+        j.assertLogContains("Lockable Resources/Disable (disabledCause)", refused);
+        assertFalse(manager.fromName("plc-01").isDisabled());
+
+        j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy()
+                .grant(Jenkins.READ, LockableResourcesRootAction.REMOTE, LockableResourcesRootAction.DISABLE)
+                .everywhere()
+                .to("lr-client"));
+        WorkflowRun accepted = run(j, "accepted", script);
+        j.assertBuildStatusSuccess(j.waitForCompletion(accepted));
+        j.assertLogContains("ACCEPTED disable", accepted);
+        assertEquals("[remote: client-a] broken", manager.fromName("plc-01").getDisabledCause());
     }
 
     private static void awaitTrue(BooleanSupplier condition, String what) throws InterruptedException {

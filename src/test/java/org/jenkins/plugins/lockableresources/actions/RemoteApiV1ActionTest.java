@@ -2,6 +2,7 @@ package org.jenkins.plugins.lockableresources.actions;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -10,6 +11,9 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import hudson.model.User;
+import hudson.security.ACL;
+import hudson.security.ACLContext;
 import java.io.BufferedReader;
 import java.io.PrintWriter;
 import java.io.StringReader;
@@ -17,6 +21,7 @@ import java.io.StringWriter;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import jenkins.model.Jenkins;
 import net.sf.json.JSONObject;
 import org.jenkins.plugins.lockableresources.LockableResource;
 import org.jenkins.plugins.lockableresources.LockableResourcesManager;
@@ -24,6 +29,7 @@ import org.jenkins.plugins.lockableresources.util.Constants;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.MockAuthorizationStrategy;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 import org.kohsuke.stapler.StaplerRequest2;
 import org.kohsuke.stapler.StaplerResponse2;
@@ -775,6 +781,88 @@ class RemoteApiV1ActionTest {
         for (String body : notACause) {
             assertJsonError(invokeUpdate(lockId, body), 400, "INVALID_FIELD_VALUE");
             assertFalse(resource.isDisabled(), body);
+        }
+    }
+
+    @Test
+    void updateNeedsWhatTheResourcesPageNeedsForTheSameChange(JenkinsRule j) throws Exception {
+        // An update changes the resource beyond the lock, so besides RemoteUse the user the client authenticates as
+        // needs the permission the resources page checks for the same change.
+        exposedServer("r1");
+        LockableResource resource = LockableResourcesManager.get().fromName("r1");
+        String lockId = acquireHolding(new RemoteApiV1Action(), "r1", "client-a");
+        j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+        j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy()
+                .grant(Jenkins.READ, LockableResourcesRootAction.REMOTE)
+                .everywhere()
+                .to("remote-only")
+                .grant(Jenkins.READ, LockableResourcesRootAction.REMOTE, LockableResourcesRootAction.DISABLE)
+                .everywhere()
+                .to("disabler")
+                .grant(Jenkins.READ, LockableResourcesRootAction.REMOTE, LockableResourcesRootAction.CONFIGURE)
+                .everywhere()
+                .to("configurer")
+                .grant(Jenkins.READ, LockableResourcesRootAction.REMOTE, LockableResourcesRootAction.RESERVE)
+                .everywhere()
+                .to("reserver"));
+        String disable = "{\"resource\":\"r1\",\"disabledCause\":\"boom\"}";
+        String enable = "{\"resource\":\"r1\",\"disabledCause\":null}";
+        String labels = "{\"resource\":\"r1\",\"addLabels\":\"extra\"}";
+        String note = "{\"resource\":\"r1\",\"setNote\":\"checked\"}";
+        String delete = "{\"resource\":\"r1\",\"deleteResource\":true}";
+
+        as("remote-only", () -> {
+            ResponseCapture refused = invokeUpdate(lockId, disable);
+            assertJsonError(refused, 403, "MISSING_PERMISSION");
+            String message = refused.json().getString("message");
+            assertTrue(message.contains("remote-only"), message);
+            assertTrue(message.contains("Lockable Resources/Disable (disabledCause)"), message);
+            assertJsonError(invokeUpdate(lockId, labels), 403, "MISSING_PERMISSION");
+            assertJsonError(invokeUpdate(lockId, note), 403, "MISSING_PERMISSION");
+            assertJsonError(invokeUpdate(lockId, delete), 403, "MISSING_PERMISSION");
+            // only the options given count: naming the resource alone changes nothing and needs nothing more
+            assertEquals(204, invokeUpdate(lockId, "{\"resource\":\"r1\"}").status());
+            // checked before the lock is looked at, so an unknown lock is not told apart
+            assertJsonError(invokeUpdate("no-such-lock", disable), 403, "MISSING_PERMISSION");
+        });
+        assertFalse(resource.isDisabled());
+        assertFalse(resource.getLabelsAsList().contains("extra"));
+        assertNotEquals("checked", resource.getNote());
+
+        as("disabler", () -> {
+            assertEquals(204, invokeUpdate(lockId, disable).status());
+            assertTrue(resource.isDisabled());
+            assertEquals(204, invokeUpdate(lockId, enable).status());
+            assertFalse(resource.isDisabled());
+            assertJsonError(invokeUpdate(lockId, labels), 403, "MISSING_PERMISSION");
+        });
+
+        // Configure implies Disable, but not Reserve
+        as("configurer", () -> {
+            assertEquals(204, invokeUpdate(lockId, labels).status());
+            assertEquals(204, invokeUpdate(lockId, disable).status());
+            assertJsonError(invokeUpdate(lockId, note), 403, "MISSING_PERMISSION");
+        });
+        assertTrue(resource.getLabelsAsList().contains("extra"));
+        assertTrue(resource.isDisabled());
+
+        as("reserver", () -> {
+            assertEquals(204, invokeUpdate(lockId, note).status());
+            assertJsonError(invokeUpdate(lockId, enable), 403, "MISSING_PERMISSION");
+        });
+        assertEquals("checked", resource.getNote());
+        assertTrue(resource.isDisabled());
+    }
+
+    /** A body that may throw, for {@link #as}. */
+    private interface Body {
+        void run() throws Exception;
+    }
+
+    /** Runs {@code body} as {@code user}, as a request with that user's API token is. */
+    private static void as(String user, Body body) throws Exception {
+        try (ACLContext ignored = ACL.as2(User.getById(user, true).impersonate2())) {
+            body.run();
         }
     }
 

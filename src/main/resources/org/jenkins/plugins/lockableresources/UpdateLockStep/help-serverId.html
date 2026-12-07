@@ -13,6 +13,11 @@
     on the server as <code>[remote: &lt;client id&gt;] &lt;cause&gt;</code>.
   </p>
   <p>
+    The server checks the permission that the same change needs on its <em>Lockable Resources</em> page, for the
+    user whose API token this controller uses: <em>Disable</em> for <code>disabledCause</code>, <em>Configure</em>
+    for the labels, <em>Reserve</em> for <code>setNote</code>.
+  </p>
+  <p>
     Example:
     <code>updateLock(serverId: 'server-a', resource: 'plc-01', disabledCause: 'Crashed in ${env.BUILD_URL}')</code>
   </p>

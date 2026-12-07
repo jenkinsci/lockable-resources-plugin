@@ -5,12 +5,15 @@
  */
 package org.jenkins.plugins.lockableresources.actions;
 
+import hudson.security.Permission;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 import jenkins.model.Jenkins;
@@ -396,10 +399,14 @@ public class RemoteApiV1Action {
          *
          * <p>The body has the options of the {@code updateLock} step, with the same names and the same meaning,
          * and they are carried out by the same code as the step
-         * ({@link org.jenkins.plugins.lockableresources.UpdateLockStepExecution#apply}): a pipeline on a client
-         * is trusted with the resource it holds as far as a pipeline on this server is trusted with any resource.
-         * What a remote request can not do is name a resource that the lock does not hold, which also keeps the
-         * rule that a remote request never creates a resource here.
+         * ({@link org.jenkins.plugins.lockableresources.UpdateLockStepExecution#apply}). What a remote request can
+         * not do is name a resource that the lock does not hold, which also keeps the rule that a remote request
+         * never creates a resource here.
+         *
+         * <p>An update changes the resource itself, and the change outlives the lock. So besides
+         * {@link LockableResourcesRootAction#REMOTE}, the user the client authenticates as needs what the resources
+         * page needs for the same change (see {@code missingPermissions}). A pipeline step checks none of them, but
+         * a request comes with a user, as a click on the page does.
          *
          * <p>Absent means "not given" for every field. For {@code disabledCause}, an explicit {@code null} or a
          * blank text means "enable", as {@code disabledCause: null} does for the step. A value of the wrong type
@@ -484,6 +491,18 @@ public class RemoteApiV1Action {
                 return;
             }
 
+            // before the lock is looked at, so that a request without the permission learns nothing about it
+            List<String> missing = missingPermissions(update);
+            if (!missing.isEmpty()) {
+                sendJsonError(
+                        rsp,
+                        403,
+                        "MISSING_PERMISSION",
+                        "User " + Jenkins.getAuthentication2().getName() + " lacks the permission for this update: "
+                                + String.join(", ", missing));
+                return;
+            }
+
             RemoteLockManager.UpdateResult result;
             try {
                 result = RemoteLockManager.get().updateHeldResource(lockId, update);
@@ -507,6 +526,40 @@ public class RemoteApiV1Action {
                     return;
                 default:
                     sendJsonError(rsp, 410, "LOCK_NOT_FOUND", "Lock not found or not active: " + lockId);
+            }
+        }
+
+        /**
+         * The permissions that {@code update} needs and the current user lacks, each with the options that need it,
+         * as {@code Lockable Resources/Disable (disabledCause)}. They are the ones the resources page checks for the
+         * same change: Disable to disable or enable, Configure for the labels and for creating or deleting, Reserve
+         * for the note. An option counts when it is given, as {@code apply} decides it.
+         */
+        private static List<String> missingPermissions(UpdateLockStep update) {
+            Map<Permission, List<String>> needed = new LinkedHashMap<>();
+            need(needed, update.isDisabledCauseSet(), LockableResourcesRootAction.DISABLE, "disabledCause");
+            need(needed, update.getSetLabels() != null, LockableResourcesRootAction.CONFIGURE, "setLabels");
+            need(needed, update.getAddLabels() != null, LockableResourcesRootAction.CONFIGURE, "addLabels");
+            need(needed, update.getRemoveLabels() != null, LockableResourcesRootAction.CONFIGURE, "removeLabels");
+            need(needed, update.isCreateResource(), LockableResourcesRootAction.CONFIGURE, "createResource");
+            need(needed, update.isDeleteResource(), LockableResourcesRootAction.CONFIGURE, "deleteResource");
+            need(needed, update.getSetNote() != null, LockableResourcesRootAction.RESERVE, "setNote");
+
+            List<String> missing = new ArrayList<>();
+            for (Map.Entry<Permission, List<String>> entry : needed.entrySet()) {
+                Permission permission = entry.getKey();
+                if (!Jenkins.get().hasPermission(permission)) {
+                    missing.add(permission.group.title.toString(Locale.ENGLISH) + "/" + permission.name + " ("
+                            + String.join(", ", entry.getValue()) + ")");
+                }
+            }
+            return missing;
+        }
+
+        private static void need(
+                Map<Permission, List<String>> needed, boolean given, Permission permission, String option) {
+            if (given) {
+                needed.computeIfAbsent(permission, p -> new ArrayList<>()).add(option);
             }
         }
 

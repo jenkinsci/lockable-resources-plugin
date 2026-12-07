@@ -473,9 +473,9 @@ The cause can also be set with Configuration as Code (`disabledCause` on a decla
 For a resource that a remote `lock(serverId: ...)` holds, add the `serverId` to update it on the server, see
 [Updating a resource you hold on a server](#updating-a-resource-you-hold-on-a-server).
 
-On the *Lockable Resources* page, users with the *Configure* permission can disable a resource (a cause is required)
-and enable it again. A disabled resource is shown as *DISABLED* with its cause, and it can not be reserved, stolen
-or reassigned until it is enabled again.
+On the *Lockable Resources* page, users with the *Disable* permission (implied by *Configure*) can disable a resource
+(a cause is required) and enable it again. A disabled resource is shown as *DISABLED* with its cause, and it can not
+be reserved, stolen or reassigned until it is enabled again.
 
 To book a resource for a person at a fixed time, for example for manual testing, disable and enable it with two
 scheduled jobs. See [Book a resource for a time slot](src/doc/examples/book-a-resource-for-a-time-slot.md).
@@ -664,13 +664,16 @@ including the ones that were already in the queue when it was disabled, until it
 *Enable* button on the server's *Lockable Resources* page, or with `disabledCause: null`. The server shows the
 cause as `[remote: <Client ID>] <cause>`.
 
-The options mean on the server what they mean locally, and the server carries them out with the same code: a
-pipeline on a client is trusted with the resource it holds as a pipeline on the server is. What differs is which
-resource can be named:
+The options mean on the server what they mean locally, and the server carries them out with the same code. What
+differs is which resource can be named, and who has to be allowed to change it:
 
 * **Only a resource that the enclosing remote `lock()` of this build holds.** A remote `updateLock` therefore never
   creates a resource on the server: `createResource` changes nothing for a resource the build holds (it exists, as
   locally), and naming a resource the build does not hold fails the step.
+* **The server checks the permission that the same change needs on its *Lockable Resources* page**, for the user
+  whose API token the client uses, besides *RemoteUse*: *Disable* for `disabledCause`, *Configure* for the labels,
+  `createResource` and `deleteResource`, *Reserve* for `setNote`. Without it the step fails and nothing is changed.
+  To allow it for some clients only, give each client controller its own user on the server.
 * `deleteResource` fails, as it does locally for a resource that is locked.
 * **It fails closed**, like the remote `lock()`: an error from the server fails the step, and so does a server of an
   older plugin version, which does not have this call.
@@ -902,10 +905,11 @@ Permission | Implied by | Description
 View | Jenkins.READ | See the lockable resources page and resource status.
 Configure | Jenkins.ADMINISTER | Create, edit, and delete resources.
 Unlock | Jenkins.ADMINISTER | Manually unlock a resource.
-Reserve | Jenkins.ADMINISTER | Reserve or unreserve a resource.
+Reserve | Jenkins.ADMINISTER | Reserve or unreserve a resource, and edit its note.
 Steal | Jenkins.ADMINISTER | Steal a lock from another build.
+Disable | Configure | Disable or enable a resource: take it out of service and put it back.
 Queue | Jenkins.ADMINISTER | Reorder the lock wait queue.
-RemoteUse | Jenkins.ADMINISTER | Acquire and release locks through the [remote lock REST API](#remote-lockable-resources). Grant it to the machine users whose API tokens remote client controllers use.
+RemoteUse | Jenkins.ADMINISTER | Acquire and release locks through the [remote lock REST API](#remote-lockable-resources). Grant it to the machine users whose API tokens remote client controllers use. To change a resource that such a lock holds with `updateLock`, the user also needs the permission for that change, see [Updating a resource you hold on a server](#updating-a-resource-you-hold-on-a-server).
 
 All mutating permissions default to `ADMINISTER`, preserving existing behavior. Admins can delegate individual permissions to specific roles without granting full admin access.
 

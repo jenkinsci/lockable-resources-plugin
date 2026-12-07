@@ -98,6 +98,18 @@ public class LockableResourcesRootAction implements RootAction {
             Jenkins.ADMINISTER,
             PermissionScope.JENKINS);
     /**
+     * Disables and enables a resource: takes it out of service and puts it back, which is closer to reserving or
+     * stealing one than to configuring it. Implied by {@link #CONFIGURE}, which it took before this permission
+     * existed, so nobody loses it. A remote client needs it too, to change the disabled state of a resource its
+     * lock holds.
+     */
+    public static final Permission DISABLE = new Permission(
+            PERMISSIONS_GROUP,
+            "Disable",
+            Messages._LockableResourcesRootAction_DisablePermission_Description(),
+            CONFIGURE,
+            PermissionScope.JENKINS);
+    /**
      * Gates the remote lock REST API ({@code /lockable-resources/remote/v1/}).
      * Grant this to the machine users whose API tokens remote client controllers
      * use as {@code credentialsId}; this makes remote clients auditable in the
@@ -1245,7 +1257,7 @@ public class LockableResourcesRootAction implements RootAction {
      */
     @RequirePOST
     public void doDisable(final StaplerRequest2 req, final StaplerResponse2 rsp) throws IOException, ServletException {
-        Jenkins.get().checkPermission(CONFIGURE);
+        Jenkins.get().checkPermission(DISABLE);
 
         List<LockableResource> resources = this.getResourcesFromRequest(req, rsp);
         if (resources == null) {
@@ -1273,7 +1285,7 @@ public class LockableResourcesRootAction implements RootAction {
     /** Enables a disabled resource again and lets waiting builds take it. */
     @RequirePOST
     public void doEnable(final StaplerRequest2 req, final StaplerResponse2 rsp) throws IOException, ServletException {
-        Jenkins.get().checkPermission(CONFIGURE);
+        Jenkins.get().checkPermission(DISABLE);
 
         List<LockableResource> resources = this.getResourcesFromRequest(req, rsp);
         if (resources == null) {
