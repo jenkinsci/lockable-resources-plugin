@@ -2918,7 +2918,8 @@ public class LockableResourcesManager extends GlobalConfiguration {
 
         List<LockableResource> candidates =
                 label == null ? new ArrayList<>(alreadySelected) : _getResourcesWithLabel(label, alreadySelected);
-        candidates.addAll(label == null ? this.getResources() : this.getResourcesWithLabel(label));
+        // getResources() is the live list, so take a copy under the lock for callers that do not hold it.
+        candidates.addAll(label == null ? this.getReadOnlyResources() : this.getResourcesWithLabel(label));
         // Restrict to the visible candidate group before count-based selection (e.g. remote exposure policy).
         // Applied here so amount<=0 ("all") resolves to "all visible matching".
         candidates.removeIf(r -> !candidateFilter.test(r));
