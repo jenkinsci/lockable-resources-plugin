@@ -591,18 +591,32 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
      *
      * @param scriptText the Groovy match script text
      * @param params the parameter bindings supplied to the script (may be {@code null})
+     * <p>Each part is written with its length in front, so a parameter value that contains the
+     * separator text (for example {@code "b c=d"}) cannot produce the same key as other bindings.
+     *
      * @return a key combining the script text with a deterministic encoding of the parameters
      */
-    private static String buildScriptCacheKey(String scriptText, @CheckForNull Map<String, Object> params) {
-        if (params == null || params.isEmpty()) {
-            return scriptText;
-        }
-        // Sort by key for a deterministic, order-independent encoding.
-        StringBuilder sb = new StringBuilder(scriptText);
-        for (Map.Entry<String, Object> entry : new TreeMap<>(params).entrySet()) {
-            sb.append(' ').append(entry.getKey()).append('=').append(entry.getValue());
+    static String buildScriptCacheKey(String scriptText, @CheckForNull Map<String, Object> params) {
+        StringBuilder sb = new StringBuilder();
+        appendKeyPart(sb, scriptText);
+        if (params != null) {
+            // Sort by key for a deterministic, order-independent encoding.
+            for (Map.Entry<String, Object> entry : new TreeMap<>(params).entrySet()) {
+                appendKeyPart(sb, entry.getKey());
+                Object value = entry.getValue();
+                appendKeyPart(sb, value == null ? null : value.toString());
+            }
         }
         return sb.toString();
+    }
+
+    private static void appendKeyPart(StringBuilder sb, @CheckForNull String part) {
+        if (part == null) {
+            // A null value must not match the text "null".
+            sb.append("-1:");
+        } else {
+            sb.append(part.length()).append(':').append(part);
+        }
     }
 
     private boolean evaluateScript(@NonNull SecureGroovyScript script, @CheckForNull Map<String, Object> params)
