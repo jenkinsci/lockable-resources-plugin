@@ -1609,8 +1609,13 @@ public class LockableResourcesRootAction implements RootAction {
         }
         result.put("items", items);
 
-        // Warning info
-        Queue.QueueStruct oldest = queue.getOldest();
+        // Warning info: count and age both describe the listed entries, so the oldest one is looked up in
+        // the filtered list. Entries without a queue time (queued by an older plugin version) are skipped,
+        // as in Queue#getOldest().
+        Queue.QueueStruct oldest = allItems.stream()
+                .filter(item -> item.getQueuedAt() > 0)
+                .min(Comparator.comparingLong(Queue.QueueStruct::getQueuedAt))
+                .orElse(null);
         if (oldest != null && oldest.takeTooLong()) {
             result.put("warningCount", allItems.size());
             result.put("warningAge", Util.getTimeSpanString(System.currentTimeMillis() - oldest.getQueuedAt()));

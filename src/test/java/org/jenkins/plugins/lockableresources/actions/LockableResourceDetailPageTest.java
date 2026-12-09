@@ -22,9 +22,12 @@ import org.htmlunit.Page;
 import org.htmlunit.WebRequest;
 import org.htmlunit.html.DomElement;
 import org.htmlunit.html.HtmlAnchor;
+import org.htmlunit.html.HtmlElement;
 import org.htmlunit.html.HtmlPage;
+import org.htmlunit.html.HtmlTextInput;
 import org.jenkins.plugins.lockableresources.LockableResource;
 import org.jenkins.plugins.lockableresources.LockableResourcesManager;
+import org.jenkins.plugins.lockableresources.queue.QueuedContextStruct;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
@@ -209,6 +212,98 @@ class LockableResourceDetailPageTest {
                 new URL(j.getURL(), "lockable-resources/getQueuePage?resource=no-such-resource"), HttpMethod.POST);
         wc.addCrumb(post);
         assertThat(wc.getPage(post).getWebResponse().getStatusCode(), is(404));
+    }
+
+    @Test
+    void staleQueueWarningCoversOnlyTheEntriesOfTheResource() throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        lrm.createResource("printer-1");
+        lrm.createResource("scanner-1");
+
+        WorkflowJob holder = j.createProject(WorkflowJob.class, "holder");
+        holder.setDefinition(new CpsFlowDefinition("""
+                lock('printer-1') {
+                  lock('scanner-1') { semaphore 'hold' }
+                }
+                """, true));
+        WorkflowRun held = holder.scheduleBuild2(0).waitForStart();
+        SemaphoreStep.waitForStart("hold/1", held);
+
+        WorkflowJob forPrinter = j.createProject(WorkflowJob.class, "for-printer");
+        forPrinter.setDefinition(new CpsFlowDefinition("lock('printer-1') { echo 'got it' }", true));
+        WorkflowRun staleWaiter = forPrinter.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("is not free, waiting for execution", staleWaiter);
+
+        WorkflowJob forScanner = j.createProject(WorkflowJob.class, "for-scanner");
+        forScanner.setDefinition(new CpsFlowDefinition("lock('scanner-1') { echo 'got it' }", true));
+        WorkflowRun freshWaiter = forScanner.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("is not free, waiting for execution", freshWaiter);
+
+        // the printer waiter has been queued for two hours, the warning starts after one
+        for (QueuedContextStruct context : lrm.getCurrentQueuedContext()) {
+            if (staleWaiter.equals(context.getBuild())) {
+                context.getResources().forEach(struct -> struct.queuedAt -= 2 * 60 * 60 * 1000L);
+            }
+        }
+
+        JSONObject printer = queuePage("reader", "printer-1");
+        assertThat(printer.getInt("total"), is(1));
+        assertThat(printer.getInt("warningCount"), is(1));
+        assertThat(printer.getString("warningAge"), startsWith("2 hr"));
+
+        // the scanner's only waiter is fresh: the stale printer waiter must not raise a warning here
+        JSONObject scanner = queuePage("reader", "scanner-1");
+        assertThat(scanner.getInt("total"), is(1));
+        assertThat(scanner.has("warningCount"), is(false));
+        assertThat(scanner.has("warningAge"), is(false));
+
+        // the whole queue still warns about its oldest entry
+        JSONObject all = queuePage("reader", null);
+        assertThat(all.getInt("warningCount"), is(2));
+        assertThat(all.getString("warningAge"), startsWith("2 hr"));
+
+        SemaphoreStep.success("hold/1", null);
+        j.assertBuildStatus(Result.SUCCESS, j.waitForCompletion(held));
+        j.assertBuildStatus(Result.SUCCESS, j.waitForCompletion(staleWaiter));
+        j.assertBuildStatus(Result.SUCCESS, j.waitForCompletion(freshWaiter));
+    }
+
+    @Test
+    void resetFiltersReloadsTheQueueRows() throws Exception {
+        LockableResourcesManager.get().createResource("printer-1");
+
+        WorkflowJob holder = j.createProject(WorkflowJob.class, "holder");
+        holder.setDefinition(new CpsFlowDefinition("lock('printer-1') { semaphore 'hold' }", true));
+        WorkflowRun held = holder.scheduleBuild2(0).waitForStart();
+        SemaphoreStep.waitForStart("hold/1", held);
+
+        WorkflowJob byName = j.createProject(WorkflowJob.class, "by-name");
+        byName.setDefinition(new CpsFlowDefinition("lock('printer-1') { echo 'got it' }", true));
+        WorkflowRun waiter = byName.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("is not free, waiting for execution", waiter);
+
+        JenkinsRule.WebClient wc = as("reader");
+        // the queue table loads its rows with fetch()
+        wc.getOptions().setFetchPolyfillEnabled(true);
+        HtmlPage page = wc.goTo("lockable-resources/resource/printer-1/");
+        wc.waitForBackgroundJavaScript(10_000);
+        assertThat(page.querySelectorAll("#lr-queue-tbody tr").size(), is(1));
+
+        // the filter is applied on the server, so the row is gone from the table
+        HtmlTextInput filter = page.getHtmlElementById("lr-queue-filter-request");
+        filter.type("no-such-request");
+        wc.waitForBackgroundJavaScript(10_000);
+        assertThat(page.querySelectorAll("#lr-queue-tbody tr").size(), is(0));
+
+        // reset has to fetch the rows again, clearing the inputs is not enough
+        ((HtmlElement) page.querySelector(".lr-resource-detail .lr-reset-filters-btn")).click();
+        wc.waitForBackgroundJavaScript(10_000);
+        assertThat(filter.getValue(), is(""));
+        assertThat(page.querySelectorAll("#lr-queue-tbody tr").size(), is(1));
+
+        SemaphoreStep.success("hold/1", null);
+        j.assertBuildStatus(Result.SUCCESS, j.waitForCompletion(held));
+        j.assertBuildStatus(Result.SUCCESS, j.waitForCompletion(waiter));
     }
 
     /** What the queue table on the page loads: the entries waiting for {@code resource}, or all if it is null. */

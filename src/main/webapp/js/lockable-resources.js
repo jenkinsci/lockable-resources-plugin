@@ -1466,6 +1466,11 @@ function initColumnVisibility(config) {
     } catch (ex) { /* noop */ }
     var groupInput = pane.querySelector(".lr-group-tabs input");
     if (groupInput) groupInput.dispatchEvent(new Event("change", { bubbles: true }));
+
+    // The queue rows are filtered on the server, so clearing the inputs is not enough: fetch them again
+    if (pane.id === "lr-tab-queue" && typeof window.reloadQueuePage === "function") {
+      window.reloadQueuePage();
+    }
   });
 })();
 
