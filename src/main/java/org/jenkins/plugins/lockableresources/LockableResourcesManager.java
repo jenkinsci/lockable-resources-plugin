@@ -2691,11 +2691,21 @@ public class LockableResourcesManager extends GlobalConfiguration {
             @NonNull final Predicate<LockableResource> candidateFilter) {
 
         LOGGER.finest("getAvailableResources, " + requiredResourcesList);
-        if (requireDistinctResources) {
-            synchronized (syncResources) {
+        synchronized (syncResources) {
+            if (requireDistinctResources) {
                 return getDistinctAvailableResources(requiredResourcesList, logger, selectStrategy, candidateFilter);
             }
+            return getAvailableResourcesLocked(requiredResourcesList, logger, selectStrategy, candidateFilter);
         }
+    }
+
+    /** Callers must hold {@code syncResources}, because the selection reads the live resource list. */
+    @CheckForNull
+    private List<LockableResource> getAvailableResourcesLocked(
+            final List<LockableResourcesStruct> requiredResourcesList,
+            final @Nullable PrintStream logger,
+            final @Nullable ResourceSelectStrategy selectStrategy,
+            @NonNull final Predicate<LockableResource> candidateFilter) {
         List<LockableResource> candidates = new ArrayList<>();
         for (LockableResourcesStruct requiredResources : requiredResourcesList) {
             Predicate<LockableResource> groupFilter =
@@ -2918,8 +2928,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
 
         List<LockableResource> candidates =
                 label == null ? new ArrayList<>(alreadySelected) : _getResourcesWithLabel(label, alreadySelected);
-        // getResources() is the live list, so take a copy under the lock for callers that do not hold it.
-        candidates.addAll(label == null ? this.getReadOnlyResources() : this.getResourcesWithLabel(label));
+        candidates.addAll(label == null ? this.getResources() : this.getResourcesWithLabel(label));
         // Restrict to the visible candidate group before count-based selection (e.g. remote exposure policy).
         // Applied here so amount<=0 ("all") resolves to "all visible matching".
         candidates.removeIf(r -> !candidateFilter.test(r));
