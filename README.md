@@ -86,6 +86,11 @@ configuration, selection rules, migration, and examples.
 When configuring the job, select **This build requires lockable resources**.
 Please see the help item for each field for details.
 
+As with the `lock` step in a Pipeline, a resource name that isn't defined yet
+is created as an ephemeral resource when the build needs it, and removed again
+when no build uses it anymore. The job configuration page shows a warning for
+such a name.
+
 For a complete example using a build parameter to select a resource by name or
 label, see [Use build parameters in a Freestyle resource-selection script](src/doc/examples/groovy-script-build-parameters.md).
 

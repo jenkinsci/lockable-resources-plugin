@@ -11,9 +11,11 @@ import hudson.security.AccessDeniedException3;
 import hudson.util.FormValidation;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.TreeSet;
 import jenkins.model.Jenkins;
 import org.junit.jupiter.api.Test;
+import org.jvnet.hudson.test.Issue;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.MockAuthorizationStrategy;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
@@ -109,6 +111,27 @@ class LockableResourceManagerTest {
         assertEquals(FormValidation.Kind.WARNING, d.doCheckResourceNames("shared ${DEVICE}", null, false, null).kind);
         assertEquals(FormValidation.Kind.WARNING, d.doCheckLabelName("${LABEL}", null, false, null).kind);
         assertEquals(FormValidation.Kind.WARNING, d.doCheckResourceNumber("${COUNT}", null, "device", null, null).kind);
+    }
+
+    @Test
+    @Issue("792")
+    void missingResourceNameWarnsWhenEphemeralResourcesAreAllowed(JenkinsRule j) {
+        RequiredResourcesProperty.DescriptorImpl d = new RequiredResourcesProperty.DescriptorImpl();
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        lrm.createResource("existing");
+        lrm.fromName("existing").setEphemeral(false);
+
+        lrm.setAllowEphemeralResources(true);
+        FormValidation result = d.doCheckResourceNames("existing missing", null, false, null);
+        assertEquals(FormValidation.Kind.WARNING, result.kind);
+        assertEquals(Messages.warning_resourceWillBeCreated(List.of("missing")), result.getMessage());
+
+        lrm.setAllowEphemeralResources(false);
+        result = d.doCheckResourceNames("existing missing", null, false, null);
+        assertEquals(FormValidation.Kind.ERROR, result.kind);
+        assertEquals(Messages.error_resourceDoesNotExist(List.of("missing")), result.getMessage());
+
+        assertEquals(FormValidation.ok(), d.doCheckResourceNames("existing", null, false, null));
     }
 
     @Test
