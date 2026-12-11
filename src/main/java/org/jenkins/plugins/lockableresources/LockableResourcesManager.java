@@ -2830,8 +2830,9 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 available.removeIf(r -> r.isReserved() || r.isLocked() || r.isDisabled());
                 if (amount == 0 || available.size() < amount) {
                     printLogs(
-                            "Found " + available.size() + " available resource(s). Waiting for correct amount: "
-                                    + amount + ".",
+                            "Found " + available.size() + " available resource(s)"
+                                    + withLabel(requirement.isGroupOnly() ? null : requirement.label)
+                                    + ". Waiting for correct amount: " + amount + ".",
                             logger,
                             Level.FINE);
                     return null;
@@ -2895,6 +2896,15 @@ public class LockableResourcesManager extends GlobalConfiguration {
     }
 
     // ---------------------------------------------------------------------------
+    /**
+     * Names the label in a waiting message, so that a lock with several requirements shows which one blocks.
+     * Empty when there is no label, for example when only a group is requested.
+     */
+    private static String withLabel(@Nullable String label) {
+        return label == null || label.isBlank() ? "" : " with label [" + label + "]";
+    }
+
+    // ---------------------------------------------------------------------------
     @CheckForNull
     @Restricted(NoExternalUse.class)
     private List<LockableResource> getFreeResourcesWithLabel(
@@ -2921,10 +2931,11 @@ public class LockableResourcesManager extends GlobalConfiguration {
             printLogs(
                     "Found "
                             + candidates.size()
-                            + " possible resource(s). Waiting for correct amount: "
+                            + " possible resource(s)"
+                            + withLabel(label)
+                            + ". Waiting for correct amount: "
                             + amount
-                            + "."
-                            + "This may remain stuck, until you create enough resources",
+                            + ". This may remain stuck, until you create enough resources",
                     logger,
                     Level.WARNING);
             return null; // there are not enough resources
@@ -2947,8 +2958,8 @@ public class LockableResourcesManager extends GlobalConfiguration {
         }
 
         if (logger != null || LOGGER.isLoggable(Level.FINE)) {
-            String msg =
-                    "Found " + found.size() + " available resource(s). Waiting for correct amount: " + amount + ".";
+            String msg = "Found " + found.size() + " available resource(s)" + withLabel(label)
+                    + ". Waiting for correct amount: " + amount + ".";
             if (enabledBlockedCount != 0) {
                 msg += "\nBlocking causes: " + getCauses(candidates);
             }
