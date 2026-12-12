@@ -401,7 +401,7 @@ THE SOFTWARE.
                 </j:otherwise>
               </j:choose>
               <!-- Disable / enable, in every state: a holder keeps a resource that gets disabled -->
-              <l:hasPermission permission="${it.CONFIGURE}">
+              <l:hasPermission permission="${it.DISABLE}">
                 <j:choose>
                   <j:when test="${resource.disabled}">
                     <button

@@ -19,6 +19,8 @@ import java.util.logging.Logger;
 import jenkins.model.Jenkins;
 import org.jenkins.plugins.lockableresources.LockableResource;
 import org.jenkins.plugins.lockableresources.LockableResourcesManager;
+import org.jenkins.plugins.lockableresources.UpdateLockStep;
+import org.jenkins.plugins.lockableresources.UpdateLockStepExecution;
 import org.jenkins.plugins.lockableresources.queue.LockableResourcesStruct;
 import org.kohsuke.accmod.Restricted;
 import org.kohsuke.accmod.restrictions.NoExternalUse;
@@ -229,6 +231,71 @@ public class RemoteLockManager extends PeriodicWork {
             lrm.scheduleQueueMaintenance();
         }
         LOGGER.fine("Remote lock released: lockId=" + lockId + " resources=" + record.getAcquiredResourceNames());
+    }
+
+    // -----------------------------------------------------------------------
+    /** Outcome of {@link #updateHeldResource}. */
+    public enum UpdateResult {
+        /** The update has been applied. */
+        UPDATED,
+        /** The lock is unknown, still queued or already over. */
+        LOCK_NOT_ACTIVE,
+        /** The lock is active, but it does not hold the named resource. */
+        NOT_HELD
+    }
+
+    /**
+     * Applies an {@code updateLock} to a resource that the lock {@code lockId} holds: the remote counterpart of
+     * the {@code updateLock} step. The update is the step itself, filled from the request, and it is carried out
+     * by the same code as a local step ({@link UpdateLockStepExecution#apply}), so it has the same effect and is
+     * refused for the same reasons as it would be locally.
+     *
+     * <p>The one thing a remote request does not do here is name a resource the lock does not hold. That also
+     * keeps the rule that a remote request never brings a resource into existence on this server: a resource the
+     * lock holds exists, so {@code createResource} does nothing more than it does locally for an existing one.
+     *
+     * <p>The lockId is known to the client that acquired the lock, so it stands for that client, as it does for
+     * release; an ACQUIRED and a STALE lock both qualify, as they do for release. The check and the change happen
+     * under {@code syncResources}, where release decides too, so a release can not slip in between them.
+     *
+     * <p>A disabled cause is stored as {@code [remote: <clientId>] <cause>} (the step is changed in place), so
+     * that the server's page shows which client disabled the resource.
+     *
+     * @throws IllegalStateException when the update can not be applied, as for the step (deleting a resource that
+     *     is in use, for one)
+     */
+    public UpdateResult updateHeldResource(@NonNull String lockId, @NonNull UpdateLockStep update) {
+        RemoteLockRecord record = records.get(lockId);
+        String resourceName = update.getResource();
+        if (record == null) {
+            return UpdateResult.LOCK_NOT_ACTIVE;
+        }
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        synchronized (LockableResourcesManager.syncResources) {
+            RemoteLockState state = record.getState();
+            if (state != RemoteLockState.ACQUIRED && state != RemoteLockState.STALE) {
+                return UpdateResult.LOCK_NOT_ACTIVE;
+            }
+            List<String> names = record.getAcquiredResourceNames();
+            LockableResource resource = resourceName == null ? null : lrm.fromName(resourceName);
+            if (names == null || !names.contains(resourceName) || resource == null) {
+                return UpdateResult.NOT_HELD;
+            }
+            if (!lockId.equals(resource.getRemoteLockedBy())) {
+                return UpdateResult.NOT_HELD;
+            }
+            if (update.isDisabledCauseSet() && update.getDisabledCause() != null) {
+                String clientId = record.getClientId();
+                String origin =
+                        clientId == null || clientId.trim().isEmpty() ? "[remote] " : "[remote: " + clientId + "] ";
+                update.setDisabledCause(origin + update.getDisabledCause());
+            }
+            UpdateLockStepExecution.apply(update, lrm, null);
+        }
+        LOGGER.log(Level.INFO, "Remote lock updated a held resource: lockId={0} resource={1}", new Object[] {
+            lockId, resourceName
+        });
+        return UpdateResult.UPDATED;
     }
 
     // -----------------------------------------------------------------------

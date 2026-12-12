@@ -64,6 +64,9 @@ class LockableResourcesRootActionDisableTest {
                 .grant(Jenkins.READ, LockableResourcesRootAction.CONFIGURE)
                 .everywhere()
                 .to("configurer")
+                .grant(Jenkins.READ, LockableResourcesRootAction.DISABLE)
+                .everywhere()
+                .to("disabler")
                 .grant(Jenkins.ADMINISTER)
                 .everywhere()
                 .to("admin"));
@@ -184,6 +187,34 @@ class LockableResourcesRootActionDisableTest {
         assertThat(enable("admin", "r2").getStatusCode(), is(200));
         assertThat(resource("r1").isDisabled(), is(true));
         assertThat(resource("r2").isDisabled(), is(false));
+    }
+
+    @Test
+    void theDisablePermissionIsEnoughToDisableAndEnable() throws Exception {
+        LockableResourcesManager.get().createResource("r1");
+
+        // the row shows Disable, but not Edit or Delete, which need Configure
+        DomElement row = row("disabler", "r1");
+        assertThat(hasButton(row, "disable"), is(true));
+        assertThat(hasButton(row, "deleteResource"), is(false));
+        assertThat(row.querySelector(".lockable-resources-edit-button"), nullValue());
+        // a configurer's row of the same resource has both
+        row = row("configurer", "r1");
+        assertThat(hasButton(row, "deleteResource"), is(true));
+        assertThat(row.querySelector(".lockable-resources-edit-button"), notNullValue());
+
+        assertThat(disable("disabler", "r1", "broken").getStatusCode(), is(200));
+        assertThat(resource("r1").getDisabledCause(), is("broken"));
+        assertThat(hasButton(row("disabler", "r1"), "enable"), is(true));
+        assertThat(enable("disabler", "r1").getStatusCode(), is(200));
+        assertThat(resource("r1").isDisabled(), is(false));
+
+        // and nothing that needs Configure
+        assertThat(post("disabler", "deleteResource", "resource=r1").getStatusCode(), is(403));
+        assertThat(resource("r1"), notNullValue());
+
+        // Configure implies it, so who could disable a resource before still can
+        assertThat(LockableResourcesRootAction.DISABLE.impliedBy, is(LockableResourcesRootAction.CONFIGURE));
     }
 
     @Test
