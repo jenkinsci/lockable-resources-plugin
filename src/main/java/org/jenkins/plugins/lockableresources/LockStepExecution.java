@@ -151,8 +151,7 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                     // validate() allows only named resources with a share id
                     available = lrm.acquireShared(resourceNames, run, step.shareId, entry, step.reason, logger);
                     if (available == null) {
-                        onLockFailed(logger, resourceHolderList);
-                        return false;
+                        return onLockFailed(logger, resourceHolderList);
                     }
                     for (LockableResource resource : available) {
                         lockedResources.put(resource.getName(), resource.getProperties());
@@ -173,16 +172,14 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                 available = lrm.getAvailableResources(resourceHolderList, logger, resourceSelectStrategy);
                 if (available == null || available.isEmpty()) {
                     LOGGER.fine("No available resources: " + available);
-                    onLockFailed(logger, resourceHolderList);
-                    return false;
+                    return onLockFailed(logger, resourceHolderList);
                 }
 
                 // The plain hold records its block too, so a nested lock(shareId: ...) of this build can join it.
                 if (!lrm.lock(available, run, step.reason, null, entry)) {
                     // this here is very defensive code, and you will probably never hit it. (hopefully)
                     LOGGER.warning("Internal program error: Can not lock resources: " + available);
-                    onLockFailed(logger, resourceHolderList);
-                    return true;
+                    return onLockFailed(logger, resourceHolderList);
                 }
 
                 // since LockableResource contains transient variables, they cannot be correctly serialized
@@ -320,14 +317,18 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
     /**
      * Executed when the lock() function fails. No available resources, or we failed to lock available
      * resources if the resource is known, we could output the active/blocking job/build
+     *
+     * @return the value {@link #start()} should return: {@code true} when {@code skipIfLocked} already completed
+     *     the step, so Pipeline closes the block right away, and {@code false} when the request was queued
      */
-    private void onLockFailed(PrintStream logger, List<LockableResourcesStruct> resourceHolderList) {
+    private boolean onLockFailed(PrintStream logger, List<LockableResourcesStruct> resourceHolderList) {
 
         if (step.skipIfLocked) {
             this.printBlockCause(logger, resourceHolderList);
             LockableResourcesManager.printLogs(
                     "[" + step + "] is not free, skipping execution ...", Level.FINE, LOGGER, logger);
             getContext().onSuccess(null);
+            return true;
         } else {
             this.printBlockCause(logger, resourceHolderList);
             String waitMsg = "[" + step + "] is not free, waiting for execution ...";
@@ -350,6 +351,7 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                     step.shareId,
                     step.onReleaseDelay,
                     step.onCancelDelay);
+            return false;
         }
     }
 

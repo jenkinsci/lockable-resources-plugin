@@ -19,6 +19,11 @@ import java.util.regex.Pattern;
 import net.sf.json.JSONObject;
 import org.jenkins.plugins.lockableresources.util.Constants;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
+import org.jenkinsci.plugins.workflow.flow.FlowExecution;
+import org.jenkinsci.plugins.workflow.graph.BlockStartNode;
+import org.jenkinsci.plugins.workflow.graph.FlowGraphWalker;
+import org.jenkinsci.plugins.workflow.graph.FlowNode;
+import org.jenkinsci.plugins.workflow.graph.StepNode;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 import org.jenkinsci.plugins.workflow.test.steps.SemaphoreStep;
@@ -1963,6 +1968,35 @@ class LockStepTest extends LockStepTestBase {
         j.assertLogContains("The resource [resource1] is reserved by test", b1);
         j.assertLogContains(", skipping execution ...", b1);
         j.assertLogNotContains("Running body", b1);
+    }
+
+    @Test
+    void skipIfLockedClosesLockBlock(JenkinsRule j) throws Exception {
+        LockableResourcesManager lm = LockableResourcesManager.get();
+        lm.createResource("resource1");
+        lm.reserve(Collections.singletonList(lm.fromName("resource1")), "test");
+
+        WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "p");
+        p.setDefinition(new CpsFlowDefinition("""
+                lock(resource: 'resource1', skipIfLocked: true) {
+                  echo 'Running body'
+                }""", true));
+        WorkflowRun b1 = j.buildAndAssertSuccess(p);
+        j.assertLogNotContains("Running body", b1);
+
+        FlowExecution execution = b1.getExecution();
+        assertNotNull(execution);
+        BlockStartNode lockStart = null;
+        for (FlowNode node : new FlowGraphWalker(execution)) {
+            if (node instanceof BlockStartNode start
+                    && node instanceof StepNode step
+                    && "lock".equals(step.getDescriptor().getFunctionName())) {
+                lockStart = start;
+            }
+        }
+        assertNotNull(lockStart, "the flow graph should contain the lock block");
+        // Without an end node, the Pipeline Steps page shows the skipped lock as still running.
+        assertNotNull(execution.getEndNode(lockStart), "the skipped lock block should be closed");
     }
 
     @Test
