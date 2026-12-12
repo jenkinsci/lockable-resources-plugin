@@ -39,7 +39,6 @@ public final class FreeDeadJobs {
             LOG.fine("Skipping post mortem resource cleanup because LockableResourcesManager is not registered yet");
             return;
         }
-        boolean freedAny = false;
         synchronized (LockableResourcesManager.syncResources) {
             List<LockableResource> orphan = new ArrayList<>();
             LOG.log(Level.FINE, "lockable-resources-plugin free post mortem task run");
@@ -77,12 +76,11 @@ public final class FreeDeadJobs {
                                 + " due post mortem job: "
                                 + resource.getBuildName());
                 resource.recycle();
-                freedAny = true;
             }
         }
-        if (freedAny) {
-            LockableResourcesManager.scheduleQueueMaintenance();
-        }
+        // The lock queue is not processed before jobs are loaded (Configuration as Code can try at
+        // startup), so process it now. This also starts the requests the freed resources unblock.
+        lrm.refreshQueue();
     }
 
     /**
