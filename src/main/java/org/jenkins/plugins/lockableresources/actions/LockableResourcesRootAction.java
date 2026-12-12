@@ -1353,8 +1353,27 @@ public class LockableResourcesRootAction implements RootAction {
             return;
         }
 
+        // The typed position is a row number of the Queue tab, which lists one row per requested resource
+        // (in promotion order) and also shows remote requests. Move to the request shown on that row.
+        final List<Queue.QueueStruct> rows;
         try {
-            LockableResourcesManager.get().changeQueueOrder(queueId, newIndex - 1);
+            rows = getQueue().getAll();
+        } catch (Descriptor.FormException e) {
+            rsp.sendError(500, e.getMessage());
+            return;
+        }
+        if (newIndex < 1 || newIndex > rows.size()) {
+            rsp.sendError(423, Messages.error_queuePositionOutOfRange(newIndex, rows.size()));
+            return;
+        }
+        Queue.QueueStruct target = rows.get(newIndex - 1);
+        if (target.isRemote()) {
+            rsp.sendError(423, Messages.error_queuePositionIsRemote(newIndex));
+            return;
+        }
+
+        try {
+            LockableResourcesManager.get().changeQueueOrder(queueId, target.getId());
         } catch (IOException e) {
             rsp.sendError(423, e.toString().replace("java.io.IOException: ", ""));
             return;

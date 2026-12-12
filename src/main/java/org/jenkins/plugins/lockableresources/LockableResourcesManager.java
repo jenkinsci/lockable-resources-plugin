@@ -2648,15 +2648,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                         Messages.error_queuePositionOutOfRange(newPosition + 1, this.queuedContexts.size()));
             }
 
-            int oldIndex = -1;
-            for (int i = 0; i < this.queuedContexts.size(); i++) {
-                QueuedContextStruct entry = this.queuedContexts.get(i);
-                if (entry.getId().equals(queueId)) {
-                    oldIndex = i;
-                    break;
-                }
-            }
-
+            int oldIndex = indexOfQueuedContext(queueId);
             if (oldIndex < 0) {
                 // no more exists !?
                 throw new IOException(Messages.error_queueDoesNotExist(queueId));
@@ -2665,6 +2657,36 @@ public class LockableResourcesManager extends GlobalConfiguration {
             Collections.swap(this.queuedContexts, oldIndex, newPosition);
             save();
         }
+    }
+
+    /**
+     * Swap the given queued request with another queued request. The Queue tab numbers its rows, and a request
+     * for several resources takes several rows, so it resolves the typed position to the request on that row.
+     */
+    @Restricted(NoExternalUse.class) // used by the Queue tab
+    public void changeQueueOrder(final String queueId, final String targetQueueId) throws IOException {
+        synchronized (syncResources) {
+            int oldIndex = indexOfQueuedContext(queueId);
+            if (oldIndex < 0) {
+                throw new IOException(Messages.error_queueDoesNotExist(queueId));
+            }
+            int newIndex = indexOfQueuedContext(targetQueueId);
+            if (newIndex < 0) {
+                throw new IOException(Messages.error_queueDoesNotExist(targetQueueId));
+            }
+
+            Collections.swap(this.queuedContexts, oldIndex, newIndex);
+            save();
+        }
+    }
+
+    private int indexOfQueuedContext(final String queueId) {
+        for (int i = 0; i < this.queuedContexts.size(); i++) {
+            if (this.queuedContexts.get(i).getId().equals(queueId)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     // ---------------------------------------------------------------------------
