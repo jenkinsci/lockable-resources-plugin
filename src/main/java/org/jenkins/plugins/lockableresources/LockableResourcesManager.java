@@ -15,6 +15,7 @@ import hudson.BulkChange;
 import hudson.Extension;
 import hudson.Util;
 import hudson.console.ModelHyperlinkNote;
+import hudson.init.InitMilestone;
 import hudson.init.Terminator;
 import hudson.model.Cause;
 import hudson.model.Descriptor;
@@ -1798,6 +1799,14 @@ public class LockableResourcesManager extends GlobalConfiguration {
     @CheckForNull
     private QueuedContextStruct getNextQueuedContext() {
 
+        if (!areJobsLoaded()) {
+            // Configuration as Code applies at startup before jobs are loaded, so the builds of the
+            // queued requests can't be resolved yet and would be removed as deleted. Keep them;
+            // FreeDeadJobs processes the queue once jobs are loaded.
+            LOGGER.fine("Jobs are not loaded yet, the queue is processed later");
+            return null;
+        }
+
         LOGGER.fine("current queue size: " + this.queuedContexts.size());
         LOGGER.finest("current queue: " + this.queuedContexts);
         List<QueuedContextStruct> toRemove = new ArrayList<>();
@@ -3472,6 +3481,16 @@ public class LockableResourcesManager extends GlobalConfiguration {
             throw new IllegalStateException("LockableResourcesManager is not registered");
         }
         return mgr;
+    }
+
+    // ---------------------------------------------------------------------------
+    /**
+     * Whether Jenkins has loaded the jobs, so the builds of queued requests can be resolved. Before
+     * that, a build that can't be found is not loaded yet, not deleted.
+     */
+    private static boolean areJobsLoaded() {
+        Jenkins j = Jenkins.getInstanceOrNull();
+        return j == null || j.getInitLevel().compareTo(InitMilestone.JOB_LOADED) >= 0;
     }
 
     // ---------------------------------------------------------------------------
