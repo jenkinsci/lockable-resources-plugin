@@ -408,6 +408,33 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
         return shown.toString();
     }
 
+    /**
+     * Value of {@code queuedAtMillis} for a lock that got its resources without waiting in the queue.
+     */
+    @Restricted(NoExternalUse.class)
+    public static final long NOT_QUEUED = -1;
+
+    /**
+     * Describes how long a lock request waited, as {@code after H:MM:SS}. {@code queuedAtMillis} is
+     * {@link #NOT_QUEUED} for a lock that did not wait ({@code after 0:00:00}), and {@code 0} when the
+     * queue time is unknown, as for queue entries saved by plugin versions that did not record it.
+     */
+    static String formatWaitTime(long queuedAtMillis, long nowMillis) {
+        if (queuedAtMillis == NOT_QUEUED) {
+            return "after " + formatDuration(0);
+        }
+        if (queuedAtMillis <= 0) {
+            return "after an unknown wait time";
+        }
+        return "after " + formatDuration(nowMillis - queuedAtMillis);
+    }
+
+    /** Formats a duration as {@code H:MM:SS}; negative durations count as 0. */
+    static String formatDuration(long millis) {
+        long seconds = Math.max(0, millis) / 1000;
+        return String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, (seconds / 60) % 60, seconds % 60);
+    }
+
     public static void proceed(
             final LinkedHashMap<String, List<LockableResourceProperty>> lockedResources,
             StepContext context,
@@ -427,13 +454,38 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
         proceed(lockedResources, context, resourceDescription, variable, shareHolderEntry, shareId, 0, 0);
     }
 
+    @Restricted(NoExternalUse.class)
+    public static void proceed(
+            final LinkedHashMap<String, List<LockableResourceProperty>> lockedResources,
+            StepContext context,
+            String resourceDescription,
+            final String variable,
+            @edu.umd.cs.findbugs.annotations.CheckForNull final String shareHolderEntry,
+            @edu.umd.cs.findbugs.annotations.CheckForNull final String shareId,
+            long onReleaseDelay,
+            long onCancelDelay) {
+        proceed(
+                lockedResources,
+                context,
+                resourceDescription,
+                variable,
+                shareHolderEntry,
+                shareId,
+                onReleaseDelay,
+                onCancelDelay,
+                NOT_QUEUED);
+    }
+
     /**
      * Starts the lock body. {@code shareHolderEntry} is the holder entry the block was recorded under
      * (see {@link #shareHolderEntry}); the block end then removes only that entry. When {@code null}
      * the block end frees the resources of the build as before. {@code shareId} is the share id of the
      * block, recorded in the build's lock log. Once the resources are freed, that is when the last
      * holder block has left, they stay locked for {@code onReleaseDelay} more seconds, or for
-     * {@code onCancelDelay} seconds when the build was aborted.
+     * {@code onCancelDelay} seconds when the build was aborted. {@code queuedAtMillis} is the time the
+     * lock request was queued, {@link #NOT_QUEUED} when the resources were acquired without waiting in
+     * the queue, or {@code 0} when it is unknown. The "Lock acquired" log line reports the wait time
+     * computed from it (see {@link #formatWaitTime}).
      */
     @SuppressFBWarnings(value = "REC_CATCH_EXCEPTION", justification = "not sure which exceptions might be catch.")
     @Restricted(NoExternalUse.class)
@@ -445,7 +497,8 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
             @edu.umd.cs.findbugs.annotations.CheckForNull final String shareHolderEntry,
             @edu.umd.cs.findbugs.annotations.CheckForNull final String shareId,
             long onReleaseDelay,
-            long onCancelDelay) {
+            long onCancelDelay,
+            long queuedAtMillis) {
         Run<?, ?> build;
         FlowNode node;
         PrintStream logger;
@@ -455,7 +508,8 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
             logger = context.get(TaskListener.class).getLogger();
             DateFormat format = LockableResource.createTimestampFormat();
             String timestamp = format.format(new Date());
-            String message = "Lock acquired on [" + resourceDescription + "] at " + timestamp;
+            String message = "Lock acquired on [" + resourceDescription + "] at " + timestamp + " "
+                    + formatWaitTime(queuedAtMillis, System.currentTimeMillis());
             if (!lockedResources.isEmpty()) {
                 message += ", resources: " + formatResourceNames(lockedResources.keySet());
             }
