@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
@@ -41,6 +42,7 @@ import org.jenkins.plugins.lockableresources.remote.RemoteCatalog;
 import org.jenkins.plugins.lockableresources.remote.RemoteCatalogCache;
 import org.jenkins.plugins.lockableresources.remote.RemoteClientRegistry;
 import org.jenkins.plugins.lockableresources.remote.RemoteLockManager;
+import org.jenkins.plugins.lockableresources.remote.RemoteLockRecord;
 import org.jenkins.plugins.lockableresources.remote.RemoteLockRequest;
 import org.jenkins.plugins.lockableresources.remote.RemoteQueueEntry;
 import org.jenkinsci.plugins.scriptsecurity.sandbox.groovy.SecureGroovyScript;
@@ -539,6 +541,29 @@ public class LockableResourcesRootAction implements RootAction {
 
     // ---------------------------------------------------------------------------
     /**
+     * Encodes {@code value} as one URL path segment, e.g. a resource name in {@code resource/NAME/}.
+     * Jelly has no such helper ({@code h.urlEncode} is for query strings and turns spaces into '+').
+     */
+    @Restricted(NoExternalUse.class) // used by jelly
+    public String encodePathSegment(@NonNull final String value) {
+        return Util.rawEncode(value);
+    }
+
+    // ---------------------------------------------------------------------------
+    /** Since when {@code resource} is reserved or locked, locally or remotely; {@code null} if unknown or free. */
+    @CheckForNull
+    @Restricted(NoExternalUse.class) // used by LockableResource/index.jelly
+    public Date getHeldSince(@NonNull final LockableResource resource) {
+        Date since = resource.getReservedTimestamp();
+        if (since != null) {
+            return since;
+        }
+        RemoteLockRecord record = resource.getRemoteLockedBy() == null ? null : resource.getRemoteLockRecord();
+        return record == null || record.getAcquiredAt() <= 0 ? null : new Date(record.getAcquiredAt());
+    }
+
+    // ---------------------------------------------------------------------------
+    /**
      * Get amount of free resources assigned to given *labelString*
      *
      * @param labelString Label to search.
@@ -819,9 +844,12 @@ public class LockableResourcesRootAction implements RootAction {
             String requestedByUrl;
             String remoteReason;
             String remoteRequest;
+            /** The request(s) this entry was built from, used to tell which resources it waits for. */
+            List<LockableResourcesStruct> sources = List.of();
 
             public QueueStruct(final LockableResourcesStruct resourceStruct, final QueuedContextStruct context)
                     throws Descriptor.FormException {
+                this.sources = List.of(resourceStruct);
                 this.requiredResources = resourceStruct.required;
                 this.requiredLabel = resourceStruct.label;
                 this.requiredNumber = resourceStruct.requiredNumber;
@@ -839,6 +867,7 @@ public class LockableResourcesRootAction implements RootAction {
             }
 
             public QueueStruct(@NonNull final RemoteQueueEntry remoteEntry) {
+                this.sources = List.copyOf(remoteEntry.getStructs());
                 this.queuedAt = remoteEntry.getRecord().getEnqueuedAt();
                 this.priority = remoteEntry.getPriority();
                 this.id = remoteEntry.getLockId();
@@ -975,9 +1004,49 @@ public class LockableResourcesRootAction implements RootAction {
             }
 
             // -----------------------------------------------------------------------
+            /** Names this entry picks from ({@code lock(candidates: ...)}), empty if it has none. */
+            @NonNull
+            @Restricted(NoExternalUse.class)
+            public List<String> getCandidateNames() {
+                return this.sources.stream()
+                        .map(LockableResourcesStruct::getCandidates)
+                        .filter(Objects::nonNull)
+                        .flatMap(List::stream)
+                        .distinct()
+                        .collect(Collectors.toList());
+            }
+
+            // -----------------------------------------------------------------------
             @Restricted(NoExternalUse.class) // used by jelly
             public boolean scriptMatch() {
                 return (groovyScript != null && !groovyScript.isEmpty());
+            }
+
+            // -----------------------------------------------------------------------
+            /**
+             * Whether this entry can be satisfied by {@code resource}: it names the resource, or asks for
+             * its group, a label it carries or lists it as a candidate. Uses the same group rule as the
+             * allocator. Entries selecting resources by Groovy script are not evaluated here, as that would run
+             * the script on page render.
+             */
+            @Restricted(NoExternalUse.class)
+            public boolean isWaitingFor(@NonNull final LockableResource resource) {
+                for (LockableResourcesStruct struct : this.sources) {
+                    if (!struct.getGroup().equals(resource.getGroup())) {
+                        continue;
+                    }
+                    if (struct.isResourceRequired(resource) || struct.isGroupOnly()) {
+                        return true;
+                    }
+                    List<String> candidates = struct.getCandidates();
+                    if (candidates != null && candidates.contains(resource.getName())) {
+                        return true;
+                    }
+                    if (struct.label != null && !struct.label.isBlank() && resource.isValidLabel(struct.label)) {
+                        return true;
+                    }
+                }
+                return false;
             }
 
             private static String buildRemoteRequestText(@NonNull RemoteLockRequest lr) {
@@ -1377,6 +1446,13 @@ public class LockableResourcesRootAction implements RootAction {
         String typeFilter = Util.fixEmptyAndTrim(req.getParameter("type"));
         String requestFilter = Util.fixEmptyAndTrim(req.getParameter("request"));
         String requestedByFilter = Util.fixEmptyAndTrim(req.getParameter("requestedBy"));
+        // the resource detail page lists only the entries that wait for its resource
+        String resourceName = Util.fixEmptyAndTrim(req.getParameter("resource"));
+        final LockableResource resourceFilter = resourceName == null ? null : getResource(resourceName);
+        if (resourceName != null && resourceFilter == null) {
+            rsp.sendError(404);
+            return;
+        }
 
         try {
             String pageParam = req.getParameter("page");
@@ -1398,7 +1474,11 @@ public class LockableResourcesRootAction implements RootAction {
         }
 
         List<Queue.QueueStruct> allItems = queue.getAll();
-
+        if (resourceFilter != null) {
+            allItems = allItems.stream()
+                    .filter(item -> item.isWaitingFor(resourceFilter))
+                    .collect(Collectors.toList());
+        }
         // Apply filter if provided
         if (filter != null || typeFilter != null || requestFilter != null || requestedByFilter != null) {
             final String lowerFilter = filter != null ? filter.toLowerCase(Locale.ENGLISH) : null;
@@ -1499,6 +1579,10 @@ public class LockableResourcesRootAction implements RootAction {
                 obj.put("type", "remote");
                 obj.put("request", item.getRemoteRequest());
                 obj.put("reason", item.getRemoteReason());
+            } else if (!item.getCandidateNames().isEmpty()) {
+                obj.put("type", "candidates");
+                obj.put("request", String.join(", ", item.getCandidateNames()));
+                obj.put("reason", item.getRequiredNumber() + " required");
             } else if (item.resourcesMatch()) {
                 obj.put("type", "resources");
                 net.sf.json.JSONArray resources = new net.sf.json.JSONArray();
@@ -1527,8 +1611,13 @@ public class LockableResourcesRootAction implements RootAction {
         }
         result.put("items", items);
 
-        // Warning info
-        Queue.QueueStruct oldest = queue.getOldest();
+        // Warning info: count and age both describe the listed entries, so the oldest one is looked up in
+        // the filtered list. Entries without a queue time (queued by an older plugin version) are skipped,
+        // as in Queue#getOldest().
+        Queue.QueueStruct oldest = allItems.stream()
+                .filter(item -> item.getQueuedAt() > 0)
+                .min(Comparator.comparingLong(Queue.QueueStruct::getQueuedAt))
+                .orElse(null);
         if (oldest != null && oldest.takeTooLong()) {
             result.put("warningCount", allItems.size());
             result.put("warningAge", Util.getTimeSpanString(System.currentTimeMillis() - oldest.getQueuedAt()));
@@ -1542,6 +1631,9 @@ public class LockableResourcesRootAction implements RootAction {
         if (item.isRemote()) {
             return "remote";
         }
+        if (!item.getCandidateNames().isEmpty()) {
+            return "candidates";
+        }
         if (item.resourcesMatch()) {
             return "resources";
         }
@@ -1554,6 +1646,9 @@ public class LockableResourcesRootAction implements RootAction {
     private String getQueueItemRequestText(final Queue.QueueStruct item) {
         if (item.isRemote()) {
             return item.getRemoteRequest();
+        }
+        if (!item.getCandidateNames().isEmpty()) {
+            return String.join(", ", item.getCandidateNames());
         }
         if (item.resourcesMatch()) {
             return item.getRequiredResources().stream()
