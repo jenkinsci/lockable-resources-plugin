@@ -141,6 +141,10 @@ public class LockableResourcesManager extends GlobalConfiguration {
      */
     private final List<QueuedContextStruct> queuedContexts = new ArrayList<>();
 
+    /** In-memory lock statistics, counted since this manager was created (see {@link LockStatistics}). */
+    private final transient LockStatisticsRecorder statisticsRecorder =
+            new LockStatisticsRecorder(System.currentTimeMillis());
+
     /**
      * Remote acquire requests waiting for resources. Transient: does not survive Jenkins restart
      * (remote locks are expected to be released before restart per operator runbook).
@@ -269,6 +273,13 @@ public class LockableResourcesManager extends GlobalConfiguration {
         remotes = new ArrayList<>();
         load();
         resourceGroups = getResourceGroups();
+    }
+
+    /** The in-memory lock statistics of all resources. */
+    @NonNull
+    @Restricted(NoExternalUse.class)
+    public LockStatisticsRecorder getStatisticsRecorder() {
+        return statisticsRecorder;
     }
 
     /**
@@ -604,6 +615,9 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 }
             }
 
+            Set<String> removedNames = new HashSet<>(getResourcesNames(this.resources));
+            removedNames.removeAll(getResourcesNames(mergedResources));
+            statisticsRecorder.forget(removedNames);
             this.resources = mergedResources;
             save();
 
@@ -1287,6 +1301,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
         // keep a disabled ephemeral resource, otherwise it is re-created enabled for the next build
         if (resource.isEphemeral() && !resource.isDisabled()) {
             LOGGER.fine("Remove ephemeral resource: " + resource);
+            statisticsRecorder.forget(List.of(resource.getName()));
             return true;
         }
         return false;
@@ -1709,6 +1724,13 @@ public class LockableResourcesManager extends GlobalConfiguration {
         for (LockableResource r : requiredResourceForNextContext) {
             resourcesToLock.put(r.getName(), r.getProperties());
         }
+        Long waitingSince = statisticsRecorder.stopWaiting(nextContext.getContext());
+        if (waitingSince != null) {
+            long waitMillis = System.currentTimeMillis() - waitingSince;
+            for (LockableResource r : requiredResourceForNextContext) {
+                statisticsRecorder.waited(r.getName(), waitMillis);
+            }
+        }
         this.unqueueContext(nextContext.getContext());
         LOGGER.fine("Continue with next context: " + nextContext);
         LockStepExecution.proceed(
@@ -1734,6 +1756,10 @@ public class LockableResourcesManager extends GlobalConfiguration {
             return false;
         }
         getRemoteQueueEntries().remove(entry);
+        long remoteWaitMillis = System.currentTimeMillis() - entry.getRecord().getEnqueuedAt();
+        for (LockableResource r : resources) {
+            statisticsRecorder.waited(r.getName(), remoteWaitMillis);
+        }
         // onAcquired marks the record ACQUIRED and builds lockEnvVars (incl. resource properties),
         // using the shared LockStepExecution.buildLockEnvVars - same as local lock().
         entry.onAcquired(resources);
@@ -1817,6 +1843,9 @@ public class LockableResourcesManager extends GlobalConfiguration {
 
         if (!toRemove.isEmpty()) {
             this.queuedContexts.removeAll(toRemove);
+            for (QueuedContextStruct removed : toRemove) {
+                statisticsRecorder.stopWaiting(removed.getContext());
+            }
             save();
         }
 
@@ -2659,6 +2688,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
     public void removeResources(List<LockableResource> toBeRemoved) {
         synchronized (syncResources) {
             this.resources.removeAll(toBeRemoved);
+            statisticsRecorder.forget(getResourcesNames(toBeRemoved));
         }
         scheduleQueueMaintenance();
     }
@@ -3275,6 +3305,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
             }
 
             this.queuedContexts.add(queueIndex, newQueueItem);
+            statisticsRecorder.startWaiting(context, System.currentTimeMillis());
             DateFormat format = LockableResource.createTimestampFormat();
             String timestamp = format.format(new Date());
             printLogs(
@@ -3299,6 +3330,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
             for (Iterator<QueuedContextStruct> iter = this.queuedContexts.listIterator(); iter.hasNext(); ) {
                 if (iter.next().getContext() == context) {
                     iter.remove();
+                    statisticsRecorder.stopWaiting(context);
                     save();
                     return true;
                 }

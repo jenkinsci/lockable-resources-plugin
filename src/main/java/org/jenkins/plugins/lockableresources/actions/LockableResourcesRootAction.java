@@ -128,7 +128,9 @@ public class LockableResourcesRootAction implements RootAction {
         return ExtensionList.lookupSingleton(LockableResourcesManagementLink.class);
     }
 
+    /** Read-only JSON/XML API ({@code /lockable-resources/api/json}), needs the View permission. */
     public Api getApi() {
+        Jenkins.get().checkPermission(VIEW);
         return new Api(this);
     }
 

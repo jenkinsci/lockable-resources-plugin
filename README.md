@@ -728,6 +728,25 @@ Notes:
 - `resourcesInUse` lists the resources this build holds right now. It is empty once the build has released them.
 - The page shows the same data as the build page. The JSON layout is not yet a stable public API, so scripts that depend on it may need updating after a plugin upgrade.
 
+## Resource status and statistics API
+
+`<JENKINS_URL>/lockable-resources/api/json` lists every resource with its `state` (`FREE`,
+`RESERVED`, `LOCKED`, `QUEUED` or `DISABLED`), the holder of the lock in `lockedBy` (a build, or a
+remote client with `"remote": true`), its `description`, `note` and `properties`, and lock
+statistics in `stats`: lock count, total and average hold time and average queue wait, counted in
+memory since the plugin started. It is read-only and needs the **Lockable Resources / View**
+permission.
+
+```sh
+curl -s -u "$USER:$TOKEN" "$JENKINS_URL/lockable-resources/api/json" | jq '.resources[] | {name, state, lockedBy, stats}'
+```
+
+- The response follows the JSON Schema in
+  [`src/doc/api/lockable-resources-api.schema.json`](src/doc/api/lockable-resources-api.schema.json).
+- Shell and Python examples, and what each field means:
+  [Read resource status and statistics from the JSON API](src/doc/examples/resource-status-api.md).
+- The statistics are not saved: a restart starts counting from zero.
+
 ## Configuration as Code
 
 This plugin can be configured via
