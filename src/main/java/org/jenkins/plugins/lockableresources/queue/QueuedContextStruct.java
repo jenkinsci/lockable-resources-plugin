@@ -336,6 +336,23 @@ public class QueuedContextStruct implements Serializable {
         return this.onCancelDelay;
     }
 
+    /**
+     * Time (epoch millis) when the lock request was queued: the oldest {@link LockableResourcesStruct#queuedAt} of
+     * its resources, the same value the Queue tab shows. 0 when none is known.
+     */
+    @Restricted(NoExternalUse.class)
+    public long getQueuedAtMillis() {
+        long oldest = 0;
+        if (lockableResourcesStruct != null) {
+            for (LockableResourcesStruct resources : lockableResourcesStruct) {
+                if (resources != null && resources.queuedAt > 0 && (oldest == 0 || resources.queuedAt < oldest)) {
+                    oldest = resources.queuedAt;
+                }
+            }
+        }
+        return oldest;
+    }
+
     @Restricted(NoExternalUse.class)
     /*
      * Gets the reason for locking.
