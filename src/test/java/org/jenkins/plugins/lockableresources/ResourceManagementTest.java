@@ -740,6 +740,69 @@ class ResourceManagementTest {
     }
 
     @Test
+    void changeQueueOrderUsesThePositionShownOnTheQueueTab(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        for (String name : List.of("position-single", "position-a", "position-b")) {
+            lrm.createResource(name);
+        }
+        lrm.reserve(
+                List.of(lrm.fromName("position-single"), lrm.fromName("position-a"), lrm.fromName("position-b")),
+                "queue-admin");
+
+        WorkflowRun single = enqueueOne(j, "position-single-job", "lock('position-single') { echo 'single' }");
+        WorkflowRun multi = enqueueOne(
+                j,
+                "position-multi-job",
+                "lock(resource: 'position-a', extra: [[resource: 'position-b']]) { echo 'multi' }");
+
+        JenkinsRule.WebClient wc = loginAsAdmin(j);
+        wc.getOptions().setThrowExceptionOnFailingStatusCode(false);
+        JSONArray before = getQueuePage(j, wc, "").getJSONArray("items");
+        // one row for the single request, two for the request that locks two resources
+        assertThat(before.size(), is(3));
+        assertThat(before.getJSONObject(0).getString("requestedBy"), is(single.getFullDisplayName()));
+        assertThat(before.getJSONObject(2).getString("requestedBy"), is(multi.getFullDisplayName()));
+
+        // a filtered Queue tab keeps each row's position in the whole queue
+        JSONArray filtered = getQueuePage(j, wc, "filter=position-multi-job").getJSONArray("items");
+        assertThat(filtered.size(), is(2));
+        assertThat(filtered.getJSONObject(0).getInt("index"), is(2));
+        assertThat(filtered.getJSONObject(1).getInt("index"), is(3));
+
+        String singleId = before.getJSONObject(0).getString("id");
+        WebResponse moved = postChangeQueueOrder(j, wc, singleId, "3");
+        assertThat(moved.getContentAsString(), moved.getStatusCode(), is(200));
+
+        JSONArray after = getQueuePage(j, wc, "").getJSONArray("items");
+        assertThat(after.getJSONObject(0).getString("requestedBy"), is(multi.getFullDisplayName()));
+        assertThat(after.getJSONObject(2).getString("requestedBy"), is(single.getFullDisplayName()));
+
+        WebResponse outOfRange = postChangeQueueOrder(j, wc, singleId, "4");
+        assertThat(outOfRange.getStatusCode(), is(423));
+        assertThat(outOfRange.getContentAsString(), containsString("(1 - 3)"));
+
+        lrm.unreserve(List.of(lrm.fromName("position-single"), lrm.fromName("position-a"), lrm.fromName("position-b")));
+        j.assertBuildStatusSuccess(j.waitForCompletion(single));
+        j.assertBuildStatusSuccess(j.waitForCompletion(multi));
+    }
+
+    private static WorkflowRun enqueueOne(JenkinsRule j, String jobName, String script) throws Exception {
+        WorkflowJob job = j.jenkins.createProject(WorkflowJob.class, jobName);
+        job.setDefinition(new CpsFlowDefinition(script, true));
+        WorkflowRun run = job.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("is not free, waiting for execution ...", run);
+        return run;
+    }
+
+    private WebResponse postChangeQueueOrder(JenkinsRule j, JenkinsRule.WebClient wc, String id, String index)
+            throws Exception {
+        WebRequest req = new WebRequest(
+                url(j, "lockable-resources/changeQueueOrder?id=" + id + "&index=" + index), HttpMethod.POST);
+        req.setAdditionalHeader("Referer", j.getURL() + "lockable-resources/");
+        return wc.loadWebResponse(req);
+    }
+
+    @Test
     void queuePageEndpointAppliesServerSideFilters(JenkinsRule j) throws Exception {
         LockableResourcesManager.get().createResourceWithLabel("queue-filter-resource", null);
         enqueueQueuedBuilds(j, "queue-filter-resource", "queue-filter-job", 3);

@@ -20,6 +20,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -1354,8 +1355,27 @@ public class LockableResourcesRootAction implements RootAction {
             return;
         }
 
+        // The typed position is a row number of the Queue tab, which lists one row per requested resource
+        // (in promotion order) and also shows remote requests. Move to the request shown on that row.
+        final List<Queue.QueueStruct> rows;
         try {
-            LockableResourcesManager.get().changeQueueOrder(queueId, newIndex - 1);
+            rows = getQueue().getAll();
+        } catch (Descriptor.FormException e) {
+            rsp.sendError(500, e.getMessage());
+            return;
+        }
+        if (newIndex < 1 || newIndex > rows.size()) {
+            rsp.sendError(423, Messages.error_queuePositionOutOfRange(newIndex, rows.size()));
+            return;
+        }
+        Queue.QueueStruct target = rows.get(newIndex - 1);
+        if (target.isRemote()) {
+            rsp.sendError(423, Messages.error_queuePositionIsRemote(newIndex));
+            return;
+        }
+
+        try {
+            LockableResourcesManager.get().changeQueueOrder(queueId, target.getId());
         } catch (IOException e) {
             rsp.sendError(423, e.toString().replace("java.io.IOException: ", ""));
             return;
@@ -1399,6 +1419,12 @@ public class LockableResourcesRootAction implements RootAction {
         }
 
         List<Queue.QueueStruct> allItems = queue.getAll();
+        // Rows keep their position in the whole queue, so the number shown next to a filtered row is
+        // the same number Change Position expects.
+        final Map<Queue.QueueStruct, Integer> queuePositions = new IdentityHashMap<>();
+        for (int i = 0; i < allItems.size(); i++) {
+            queuePositions.put(allItems.get(i), i + 1);
+        }
 
         // Apply filter if provided
         if (filter != null || typeFilter != null || requestFilter != null || requestedByFilter != null) {
@@ -1479,10 +1505,9 @@ public class LockableResourcesRootAction implements RootAction {
         result.put("pages", pages);
 
         net.sf.json.JSONArray items = new net.sf.json.JSONArray();
-        int index = fromIndex;
         for (Queue.QueueStruct item : pageItems) {
             net.sf.json.JSONObject obj = new net.sf.json.JSONObject();
-            obj.put("index", index + 1);
+            obj.put("index", queuePositions.get(item));
             obj.put("id", item.getId());
             obj.put("priority", item.getPriority());
             obj.put("queuedAt", item.getQueuedAt());
@@ -1524,7 +1549,6 @@ public class LockableResourcesRootAction implements RootAction {
             }
 
             items.add(obj);
-            index++;
         }
         result.put("items", items);
 
