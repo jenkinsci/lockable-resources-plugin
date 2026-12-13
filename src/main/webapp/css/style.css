@@ -376,6 +376,8 @@ html:has(#lockable-resources) {
 }
 
 .lr-table-scroll {
+  /* Keep the wide table from setting the page width, so the table scrolls instead */
+  contain: inline-size;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
 }
