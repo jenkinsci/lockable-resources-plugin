@@ -1578,7 +1578,10 @@ public class LockableResourcesRootAction implements RootAction {
         for (LockableResource resource : required) {
             String reason = getResourceBusyReason(resource);
             if (reason != null) {
-                reasons.add(required.size() > 1 ? resource.getName() + ": " + reason : reason);
+                reasons.add(
+                        required.size() > 1
+                                ? Messages.LockableResourcesRootAction_queueReason_resource(resource.getName(), reason)
+                                : reason);
             }
         }
         return String.join("; ", reasons);
@@ -1586,24 +1589,32 @@ public class LockableResourcesRootAction implements RootAction {
 
     private static String getResourceBusyReason(final LockableResource resource) {
         if (resource.isReserved()) {
-            return "Reserved by " + resource.getReservedBy();
+            return Messages.LockableResourcesRootAction_queueReason_reserved(resource.getReservedBy());
         }
         LockHolder holder = resource.getLockedBy();
         if (holder != null) {
             if (holder.isRemote()) {
                 String clientId = Util.fixEmptyAndTrim(holder.getClientId());
-                return clientId != null ? "Locked by remote client " + clientId : "Locked by a remote lock";
+                return clientId != null
+                        ? Messages.LockableResourcesRootAction_queueReason_lockedByRemoteClient(clientId)
+                        : Messages.LockableResourcesRootAction_queueReason_lockedRemotely();
             }
-            return holder.getBuild() != null ? "Locked by " + holder.getBuild() : "Locked";
+            return holder.getBuild() != null
+                    ? Messages.LockableResourcesRootAction_queueReason_lockedBy(holder.getBuild())
+                    : Messages.LockableResourcesRootAction_queueReason_locked();
         }
         if (resource.isQueued()) {
             // a Freestyle build took the resource and still waits for an executor
             String project = Util.fixEmptyAndTrim(resource.getQueueItemProject());
-            return project != null ? "Queued by " + project : "Queued by another build";
+            return project != null
+                    ? Messages.LockableResourcesRootAction_queueReason_queuedBy(project)
+                    : Messages.LockableResourcesRootAction_queueReason_queued();
         }
         if (resource.isDisabled()) {
             String cause = Util.fixEmptyAndTrim(resource.getDisabledCause());
-            return cause != null ? "Disabled: " + cause : "Disabled";
+            return cause != null
+                    ? Messages.LockableResourcesRootAction_queueReason_disabledBecause(cause)
+                    : Messages.LockableResourcesRootAction_queueReason_disabled();
         }
         return null;
     }

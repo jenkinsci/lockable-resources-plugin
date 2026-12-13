@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import net.sf.json.JSONArray;
 import net.sf.json.JSONObject;
 import org.htmlunit.HttpMethod;
@@ -704,6 +705,22 @@ class ResourceManagementTest {
         JSONObject row =
                 getQueuePage(j, loginAsAdmin(j), "").getJSONArray("items").getJSONObject(0);
         assertThat(row.getString("reason"), is("Reserved by queue-admin"));
+    }
+
+    @Test
+    void queueReasonsHaveGermanTranslations() {
+        assertThat(
+                Messages._LockableResourcesRootAction_queueReason_reserved("queue-admin")
+                        .toString(Locale.GERMAN),
+                is("Reserviert von queue-admin"));
+        assertThat(
+                Messages._LockableResourcesRootAction_queueReason_lockedBy("job #1")
+                        .toString(Locale.GERMAN),
+                is("Gesperrt von job #1"));
+        assertThat(
+                Messages._LockableResourcesRootAction_queueReason_reserved("queue-admin")
+                        .toString(Locale.ENGLISH),
+                is("Reserved by queue-admin"));
     }
 
     @Test
