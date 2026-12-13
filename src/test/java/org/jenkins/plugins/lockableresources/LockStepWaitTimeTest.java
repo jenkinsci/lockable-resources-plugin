@@ -103,9 +103,8 @@ class LockStepWaitTimeTest {
         // Remove the queue time from the saved queue entry, as saved by plugin versions that did not record it.
         Path xml = sessions.getHome().toPath().resolve(LockableResourcesManager.class.getName() + ".xml");
         String saved = Files.readString(xml, StandardCharsets.UTF_8);
-        assertTrue(saved.contains("<queuedAtMillis>"), "the queue entry is saved with its queue time:\n" + saved);
-        Files.writeString(
-                xml, saved.replaceAll("\\s*<queuedAtMillis>\\d+</queuedAtMillis>", ""), StandardCharsets.UTF_8);
+        assertTrue(saved.contains("<queuedAt>"), "the queue entry is saved with its queue time:\n" + saved);
+        Files.writeString(xml, saved.replaceAll("\\s*<queuedAt>\\d+</queuedAt>", ""), StandardCharsets.UTF_8);
 
         sessions.then(j -> {
             WorkflowJob p = j.jenkins.getItemByFullName("p", WorkflowJob.class);
