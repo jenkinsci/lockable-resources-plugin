@@ -9,11 +9,14 @@ import hudson.model.TaskListener;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.text.DateFormat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
+import java.util.Deque;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -718,12 +721,36 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
         @Override
         public void onFailure(StepContext context, Throwable t) {
             try {
-                // abort, timeout and a failFast parallel branch end the body with FlowInterruptedException
-                release(context, t instanceof FlowInterruptedException);
+                release(context, isCancellation(t));
             } catch (Exception x) {
                 t.addSuppressed(x);
             }
             context.onFailure(t);
+        }
+
+        /**
+         * Abort and timeout end the body with a {@link FlowInterruptedException}. A failFast {@code parallel} ends it
+         * with the failing branch's own exception and attaches the {@link FlowInterruptedException} that stopped the
+         * other branches as a suppressed exception, so look at those and at the causes too.
+         */
+        private static boolean isCancellation(Throwable t) {
+            Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+            Deque<Throwable> todo = new ArrayDeque<>();
+            todo.add(t);
+            while (!todo.isEmpty()) {
+                Throwable current = todo.poll();
+                if (!seen.add(current)) {
+                    continue;
+                }
+                if (current instanceof FlowInterruptedException) {
+                    return true;
+                }
+                if (current.getCause() != null) {
+                    todo.add(current.getCause());
+                }
+                Collections.addAll(todo, current.getSuppressed());
+            }
+            return false;
         }
 
         @Override

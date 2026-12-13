@@ -297,6 +297,74 @@ class LockStepReleaseDelayTest extends LockStepTestBase {
     }
 
     @Test
+    void failFastBranchFailureUsesOnCancelDelayAcrossRestart() throws Throwable {
+        // shared between the two sessions; they run in the same JVM
+        final AtomicLong releaseAt = new AtomicLong();
+        sessions.then(j -> {
+            LockableResourcesManager lrm = LockableResourcesManager.get();
+            createDeclaredResource("resource1");
+            WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "p");
+            p.setDefinition(new CpsFlowDefinition("""
+                    lock(resource: 'resource1', onReleaseDelay: 30, onCancelDelay: 300) {
+                      parallel failFast: true,
+                        long_test: { semaphore 'long-test' },
+                        failing_test: { semaphore 'failing-test'; error 'simulated test failure' }
+                    }
+                    """, true));
+            WorkflowRun b1 = p.scheduleBuild2(0).waitForStart();
+            SemaphoreStep.waitForStart("long-test/1", b1);
+            SemaphoreStep.waitForStart("failing-test/1", b1);
+
+            final long beforeFailure = System.currentTimeMillis();
+            SemaphoreStep.success("failing-test/1", null);
+            j.assertBuildStatus(Result.FAILURE, j.waitForCompletion(b1));
+            j.assertLogContains("Lock on resource [Resource: resource1] will be released in 300 seconds", b1);
+
+            LockableResource resource = lrm.fromName("resource1");
+            assertTrue(resource.isReleaseDelayed());
+            assertTrue(resource.getReleaseAt() >= beforeFailure + 300_000L, "uses onCancelDelay");
+            releaseAt.set(resource.getReleaseAt());
+        });
+
+        sessions.then(j -> {
+            LockableResourcesManager lrm = LockableResourcesManager.get();
+            LockableResource resource = lrm.fromName("resource1");
+            assertNotNull(resource);
+            // the onCancelDelay deadline is the one that was saved
+            assertTrue(resource.isReleaseDelayed());
+            assertEquals(releaseAt.get(), resource.getReleaseAt());
+
+            lrm.unlockResources(Collections.singletonList(resource));
+            assertFalse(resource.isLocked());
+        });
+    }
+
+    @Test
+    void parallelFailureWithoutFailFastUsesOnReleaseDelay() throws Throwable {
+        sessions.then(j -> {
+            LockableResourcesManager lrm = LockableResourcesManager.get();
+            createDeclaredResource("resource1");
+            WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "p");
+            p.setDefinition(new CpsFlowDefinition("""
+                    lock(resource: 'resource1', onReleaseDelay: 300, onCancelDelay: 30) {
+                      parallel passing_test: { semaphore 'passing-test' },
+                        failing_test: { error 'simulated test failure' }
+                    }
+                    """, true));
+            WorkflowRun b1 = p.scheduleBuild2(0).waitForStart();
+            SemaphoreStep.waitForStart("passing-test/1", b1);
+            SemaphoreStep.success("passing-test/1", null);
+            j.assertBuildStatus(Result.FAILURE, j.waitForCompletion(b1));
+            j.assertLogContains("Lock on resource [Resource: resource1] will be released in 300 seconds", b1);
+
+            LockableResource resource = lrm.fromName("resource1");
+            assertTrue(resource.isReleaseDelayed());
+            lrm.unlockResources(Collections.singletonList(resource));
+            assertFalse(resource.isLocked());
+        });
+    }
+
+    @Test
     void restartDuringDelayStillReleases() throws Throwable {
         // shared between the two sessions; they run in the same JVM
         final AtomicLong releaseAt = new AtomicLong();
