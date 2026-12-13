@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import net.sf.json.JSONArray;
 import net.sf.json.JSONObject;
 import org.htmlunit.HttpMethod;
@@ -29,6 +30,7 @@ import org.jenkins.plugins.lockableresources.util.Constants;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
+import org.jenkinsci.plugins.workflow.test.steps.SemaphoreStep;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
@@ -664,6 +666,77 @@ class ResourceManagementTest {
         assertThat(items.getJSONObject(0).getString("type"), is("resources"));
         assertThat(items.getJSONObject(0).getString("requestText"), containsString("queue-page-resource"));
         assertThat(items.getJSONObject(0).getString("requestedBy"), containsString(job.getFullName()));
+    }
+
+    @Test
+    void queuePageShowsWhoLocksANamedResource(JenkinsRule j) throws Exception {
+        LockableResourcesManager.get().createResourceWithLabel("queue-locked-resource", null);
+
+        WorkflowJob holder = j.jenkins.createProject(WorkflowJob.class, "queue-holder");
+        holder.setDefinition(new CpsFlowDefinition("lock('queue-locked-resource') { semaphore 'hold' }", true));
+        WorkflowRun holderRun = holder.scheduleBuild2(0).waitForStart();
+        SemaphoreStep.waitForStart("hold/1", holderRun);
+
+        WorkflowJob waiter = j.jenkins.createProject(WorkflowJob.class, "queue-waiter");
+        waiter.setDefinition(new CpsFlowDefinition("lock('queue-locked-resource') { echo 'got it' }", true));
+        WorkflowRun waiterRun = waiter.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("[Resource: queue-locked-resource] is not free, waiting for execution ...", waiterRun);
+
+        JenkinsRule.WebClient wc = loginAsAdmin(j);
+        JSONObject row = getQueuePage(j, wc, "").getJSONArray("items").getJSONObject(0);
+        assertThat(row.getString("reason"), is("Locked by " + holderRun.getFullDisplayName()));
+
+        HtmlPage page = wc.goTo("lockable-resources");
+        page.executeJavaScript("document.querySelector('[data-lr-tab=queue]').click()");
+        wc.waitForBackgroundJavaScript(5000);
+        DomElement reasonCell = page.querySelector("#lr-queue-tbody tr td:nth-child(5)");
+        assertThat(reasonCell, not(nullValue()));
+        assertThat(reasonCell.asNormalizedText(), is("Locked by " + holderRun.getFullDisplayName()));
+
+        SemaphoreStep.success("hold/1", null);
+        j.assertBuildStatusSuccess(j.waitForCompletion(waiterRun));
+    }
+
+    @Test
+    void queuePageShowsWhoReservedANamedResource(JenkinsRule j) throws Exception {
+        LockableResourcesManager.get().createResourceWithLabel("queue-reserved-resource", null);
+        enqueueQueuedBuilds(j, "queue-reserved-resource", "queue-reserved-job", 1);
+
+        JSONObject row =
+                getQueuePage(j, loginAsAdmin(j), "").getJSONArray("items").getJSONObject(0);
+        assertThat(row.getString("reason"), is("Reserved by queue-admin"));
+    }
+
+    @Test
+    void queueReasonsHaveGermanTranslations() {
+        assertThat(
+                Messages._LockableResourcesRootAction_queueReason_reserved("queue-admin")
+                        .toString(Locale.GERMAN),
+                is("Reserviert von queue-admin"));
+        assertThat(
+                Messages._LockableResourcesRootAction_queueReason_lockedBy("job #1")
+                        .toString(Locale.GERMAN),
+                is("Gesperrt von job #1"));
+        assertThat(
+                Messages._LockableResourcesRootAction_queueReason_reserved("queue-admin")
+                        .toString(Locale.ENGLISH),
+                is("Reserved by queue-admin"));
+    }
+
+    @Test
+    void queuePageShowsWhichQueuedBuildHoldsANamedResource(JenkinsRule j) throws Exception {
+        LockableResourcesManager.get().createResourceWithLabel("queue-queued-resource", null);
+        // a Freestyle build that took the resource and still waits for an executor
+        LockableResourcesManager.get().fromName("queue-queued-resource").setQueued(42, "freestyle-job");
+
+        WorkflowJob job = j.jenkins.createProject(WorkflowJob.class, "queue-queued-waiter");
+        job.setDefinition(new CpsFlowDefinition("lock('queue-queued-resource') { echo 'got it' }", true));
+        WorkflowRun run = job.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("is not free, waiting for execution ...", run);
+
+        JSONObject row =
+                getQueuePage(j, loginAsAdmin(j), "").getJSONArray("items").getJSONObject(0);
+        assertThat(row.getString("reason"), is("Queued by freestyle-job"));
     }
 
     @Test

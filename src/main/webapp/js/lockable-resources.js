@@ -1531,7 +1531,7 @@ function initColumnVisibility(config) {
       } else {
         html += "<td></td>";
       }
-      html += "<td></td>";
+      html += "<td>" + escapeHtml(item.reason || "") + "</td>";
     } else if (item.type === "label") {
       html += "<td>Label</td>";
       html += "<td><a class=\"jenkins-table__link model-link\" href=\"" + rootUrl + "/label/" + encodeURIComponent(item.request) + "\">" + escapeHtml(item.request) + "</a></td>";
