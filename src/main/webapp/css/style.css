@@ -217,8 +217,9 @@ html:has(#lockable-resources) {
     width: 22.5rem;
 }
 
+/* Six 2rem buttons with their gaps, plus the cell padding. */
 #lockable-resources .lr-col-actions {
-    width: 8rem;
+    width: 13.5rem;
     padding-inline: 0.375rem;
 }
 
