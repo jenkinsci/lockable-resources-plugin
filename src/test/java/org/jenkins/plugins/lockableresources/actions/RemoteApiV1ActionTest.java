@@ -3,6 +3,7 @@ package org.jenkins.plugins.lockableresources.actions;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
@@ -16,9 +17,13 @@ import java.io.StringWriter;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.sf.json.JSONObject;
+import org.htmlunit.html.HtmlPage;
 import org.jenkins.plugins.lockableresources.LockableResource;
 import org.jenkins.plugins.lockableresources.LockableResourcesManager;
 import org.jenkins.plugins.lockableresources.util.Constants;
+import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
+import org.jenkinsci.plugins.workflow.job.WorkflowJob;
+import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
@@ -674,6 +679,72 @@ class RemoteApiV1ActionTest {
         Method doIndex = RemoteApiV1Action.ResourcesResource.class.getDeclaredMethod(
                 "doIndex", StaplerRequest2.class, StaplerResponse2.class);
         assertNotNull(doIndex.getAnnotation(GET.class));
+    }
+
+    @Test
+    void overviewQueueItemsCountsTheSameRowsAsTheQueueTab(JenkinsRule j) throws Exception {
+        LockableResourcesManager manager = LockableResourcesManager.get();
+        manager.setRemoteApiEnabled(true);
+        manager.setExposeLabel("remote-ok");
+        manager.createResourceWithLabel("overview-r1", "remote-ok");
+        manager.createResourceWithLabel("overview-r2", "remote-ok");
+
+        RemoteApiV1Action remoteApi = new RemoteApiV1Action();
+        LockableResourcesRootAction page = new LockableResourcesRootAction();
+        String holderId = null;
+        String firstWaiterId = null;
+        String secondWaiterId = null;
+        WorkflowRun localWaiter = null;
+        try {
+            ResponseCapture holder = invokeAcquire(remoteApi, """
+                    {"lockRequest":{"resource":"overview-r1","extra":[{"resource":"overview-r2"}]},"clientId":"holder"}
+                    """);
+            assertEquals(202, holder.status());
+            holderId = holder.json().getString("lockId");
+            assertEquals("ACQUIRED", invokeAcquireStatus(holderId).json().getString("state"));
+
+            ResponseCapture firstWaiter = invokeAcquire(remoteApi, """
+                    {"lockRequest":{"resource":"overview-r1"},"clientId":"waiter-one"}
+                    """);
+            assertEquals(202, firstWaiter.status());
+            firstWaiterId = firstWaiter.json().getString("lockId");
+            assertEquals("QUEUED", invokeAcquireStatus(firstWaiterId).json().getString("state"));
+
+            // one remote request for two resources is still one row on the Queue tab
+            ResponseCapture secondWaiter = invokeAcquire(remoteApi, """
+                    {"lockRequest":{"resource":"overview-r1","extra":[{"resource":"overview-r2"}]},"clientId":"waiter-two"}
+                    """);
+            assertEquals(202, secondWaiter.status());
+            secondWaiterId = secondWaiter.json().getString("lockId");
+            assertEquals("QUEUED", invokeAcquireStatus(secondWaiterId).json().getString("state"));
+
+            assertEquals(2, page.getQueue().getAll().size(), "the Queue tab shows both remote requests");
+            assertEquals(2, page.getSummary().getQueueItems(), "the Overview counts the remote requests");
+            HtmlPage overview = j.createWebClient().goTo("lockable-resources/");
+            assertNull(
+                    overview.querySelector(".lr-queue-details"),
+                    "no empty details box when no waiting build can be linked");
+
+            // a local Pipeline waiting next to the remote requests adds its own row
+            WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "local-waiter");
+            p.setDefinition(new CpsFlowDefinition("lock('overview-r1') { echo 'got it' }", true));
+            localWaiter = p.scheduleBuild2(0).waitForStart();
+            j.waitForMessage("is not free, waiting for execution", localWaiter);
+
+            assertEquals(3, page.getQueue().getAll().size(), "the Queue tab shows local and remote requests");
+            assertEquals(3, page.getSummary().getQueueItems(), "the Overview counts local and remote requests");
+            assertNotNull(
+                    j.createWebClient().goTo("lockable-resources/").querySelector(".lr-queue-details"),
+                    "the details box links the waiting build");
+            ResponseCapture queuePage = new ResponseCapture();
+            page.doGetQueuePage(mock(StaplerRequest2.class), queuePage.response());
+            assertEquals(3, queuePage.json().getInt("total"), "the Queue API returns the same rows");
+        } finally {
+            if (firstWaiterId != null) invokeRelease(firstWaiterId);
+            if (secondWaiterId != null) invokeRelease(secondWaiterId);
+            if (holderId != null) invokeRelease(holderId);
+            if (localWaiter != null) j.waitForCompletion(localWaiter);
+        }
     }
 
     private static ResponseCapture invokeAcquire(RemoteApiV1Action action, String body) throws Exception {
