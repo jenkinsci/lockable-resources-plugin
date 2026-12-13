@@ -20,6 +20,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -29,6 +30,7 @@ import java.util.logging.Logger;
 import java.util.stream.Collectors;
 import jenkins.model.Jenkins;
 import org.jenkins.plugins.lockableresources.FreeDeadJobs;
+import org.jenkins.plugins.lockableresources.LockHolder;
 import org.jenkins.plugins.lockableresources.LockableResource;
 import org.jenkins.plugins.lockableresources.LockableResourceProperty;
 import org.jenkins.plugins.lockableresources.LockableResourcesManager;
@@ -1417,6 +1419,12 @@ public class LockableResourcesRootAction implements RootAction {
         }
 
         List<Queue.QueueStruct> allItems = queue.getAll();
+        // Rows keep their position in the whole queue, so the number shown next to a filtered row is
+        // the same number Change Position expects.
+        final Map<Queue.QueueStruct, Integer> queuePositions = new IdentityHashMap<>();
+        for (int i = 0; i < allItems.size(); i++) {
+            queuePositions.put(allItems.get(i), i + 1);
+        }
 
         // Apply filter if provided
         if (filter != null || typeFilter != null || requestFilter != null || requestedByFilter != null) {
@@ -1497,10 +1505,9 @@ public class LockableResourcesRootAction implements RootAction {
         result.put("pages", pages);
 
         net.sf.json.JSONArray items = new net.sf.json.JSONArray();
-        int index = fromIndex;
         for (Queue.QueueStruct item : pageItems) {
             net.sf.json.JSONObject obj = new net.sf.json.JSONObject();
-            obj.put("index", index + 1);
+            obj.put("index", queuePositions.get(item));
             obj.put("id", item.getId());
             obj.put("priority", item.getPriority());
             obj.put("queuedAt", item.getQueuedAt());
@@ -1529,7 +1536,7 @@ public class LockableResourcesRootAction implements RootAction {
                     resources.add(ro);
                 }
                 obj.put("request", resources);
-                obj.put("reason", "");
+                obj.put("reason", getQueueItemResourcesReason(item));
             } else if (item.labelsMatch()) {
                 obj.put("type", "label");
                 obj.put("request", item.getRequiredLabel());
@@ -1542,7 +1549,6 @@ public class LockableResourcesRootAction implements RootAction {
             }
 
             items.add(obj);
-            index++;
         }
         result.put("items", items);
 
@@ -1583,6 +1589,58 @@ public class LockableResourcesRootAction implements RootAction {
             return item.getRequiredLabel();
         }
         return "Groovy expression";
+    }
+
+    /**
+     * Why a request for named resources is still waiting: who reserved, locked, queued or disabled each busy
+     * resource.
+     * When several resources are requested, each reason names its resource.
+     */
+    private static String getQueueItemResourcesReason(final Queue.QueueStruct item) {
+        List<LockableResource> required = item.getRequiredResources();
+        List<String> reasons = new ArrayList<>();
+        for (LockableResource resource : required) {
+            String reason = getResourceBusyReason(resource);
+            if (reason != null) {
+                reasons.add(
+                        required.size() > 1
+                                ? Messages.LockableResourcesRootAction_queueReason_resource(resource.getName(), reason)
+                                : reason);
+            }
+        }
+        return String.join("; ", reasons);
+    }
+
+    private static String getResourceBusyReason(final LockableResource resource) {
+        if (resource.isReserved()) {
+            return Messages.LockableResourcesRootAction_queueReason_reserved(resource.getReservedBy());
+        }
+        LockHolder holder = resource.getLockedBy();
+        if (holder != null) {
+            if (holder.isRemote()) {
+                String clientId = Util.fixEmptyAndTrim(holder.getClientId());
+                return clientId != null
+                        ? Messages.LockableResourcesRootAction_queueReason_lockedByRemoteClient(clientId)
+                        : Messages.LockableResourcesRootAction_queueReason_lockedRemotely();
+            }
+            return holder.getBuild() != null
+                    ? Messages.LockableResourcesRootAction_queueReason_lockedBy(holder.getBuild())
+                    : Messages.LockableResourcesRootAction_queueReason_locked();
+        }
+        if (resource.isQueued()) {
+            // a Freestyle build took the resource and still waits for an executor
+            String project = Util.fixEmptyAndTrim(resource.getQueueItemProject());
+            return project != null
+                    ? Messages.LockableResourcesRootAction_queueReason_queuedBy(project)
+                    : Messages.LockableResourcesRootAction_queueReason_queued();
+        }
+        if (resource.isDisabled()) {
+            String cause = Util.fixEmptyAndTrim(resource.getDisabledCause());
+            return cause != null
+                    ? Messages.LockableResourcesRootAction_queueReason_disabledBecause(cause)
+                    : Messages.LockableResourcesRootAction_queueReason_disabled();
+        }
+        return null;
     }
 
     // ---------------------------------------------------------------------------
