@@ -1617,6 +1617,9 @@ public class LockableResourcesManager extends GlobalConfiguration {
 
     // ---------------------------------------------------------------------------
     public void unlockResources(List<LockableResource> resourcesToUnLock) {
+        if (resourcesToUnLock == null || resourcesToUnLock.isEmpty()) {
+            return;
+        }
         Run<?, ?> build = resourcesToUnLock.get(0).getBuild();
         synchronized (syncResources) {
             // an explicit unlock (UI, API, steal, recycle) also ends a pending release delay right away
