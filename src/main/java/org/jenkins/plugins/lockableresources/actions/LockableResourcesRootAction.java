@@ -1017,7 +1017,7 @@ public class LockableResourcesRootAction implements RootAction {
             // -----------------------------------------------------------------------
             @Restricted(NoExternalUse.class) // used by jelly
             public boolean labelsMatch() {
-                return (requiredLabel != null);
+                return (requiredLabel != null && !requiredLabel.isEmpty());
             }
 
             // -----------------------------------------------------------------------
