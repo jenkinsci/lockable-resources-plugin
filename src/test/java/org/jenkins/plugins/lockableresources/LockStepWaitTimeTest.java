@@ -101,7 +101,7 @@ class LockStepWaitTimeTest {
         });
 
         // Remove the queue time from the saved queue entry, as saved by plugin versions that did not record it.
-        Path xml = sessions.getHome().toPath().resolve(LockableResourcesManager.class.getName() + ".xml");
+        Path xml = sessions.getHome().toPath().resolve(LockableResourcesState.class.getName() + ".xml");
         String saved = Files.readString(xml, StandardCharsets.UTF_8);
         assertTrue(saved.contains("<queuedAt>"), "the queue entry is saved with its queue time:\n" + saved);
         Files.writeString(xml, saved.replaceAll("\\s*<queuedAt>\\d+</queuedAt>", ""), StandardCharsets.UTF_8);
