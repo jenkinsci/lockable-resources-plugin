@@ -12,6 +12,7 @@ declaredResources:
   labels: "Label_C"
   name: "Resource_C"
 failFastOnInsufficientResources: false
+keepEphemeralResources: false
 remoteApiEnabled: false
 requireDistinctResources: false
 resourceGroups:

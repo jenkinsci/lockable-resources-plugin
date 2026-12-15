@@ -137,6 +137,13 @@ public class LockableResourcesManager extends GlobalConfiguration {
     private boolean allowEphemeralResources = true;
 
     /**
+     * When enabled, a resource that is created on the fly because a build locks a name that does not
+     * exist is created as a regular resource, so it stays after the build releases it. When disabled
+     * (default), such a resource is ephemeral and is removed when no build uses it anymore.
+     */
+    private boolean keepEphemeralResources;
+
+    /**
      * Only used when this lockable resource is tried to be locked by {@link LockStep}, otherwise
      * (freestyle builds) regular Jenkins queue is used.
      */
@@ -262,6 +269,25 @@ public class LockableResourcesManager extends GlobalConfiguration {
      */
     public boolean isAllowEphemeralResources() {
         return allowEphemeralResources;
+    }
+
+    /**
+     * Sets whether resources created on the fly by a build are kept after they are released.
+     *
+     * @param keepEphemeralResources true to keep such resources as regular resources
+     */
+    @DataBoundSetter
+    public void setKeepEphemeralResources(boolean keepEphemeralResources) {
+        this.keepEphemeralResources = keepEphemeralResources;
+    }
+
+    /**
+     * Returns whether resources created on the fly by a build are kept after they are released.
+     *
+     * @return true if such resources are created as regular resources and are not removed
+     */
+    public boolean isKeepEphemeralResources() {
+        return keepEphemeralResources;
     }
 
     // ---------------------------------------------------------------------------
@@ -1929,7 +1955,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
     private static final class SharePlan {
         final List<LockableResource> toStart = new ArrayList<>();
         final List<LockableResource> toJoin = new ArrayList<>();
-        /** Names of missing resources to create as ephemeral ones when the request is granted. */
+        /** Names of missing resources to create (see {@link #createMissingResources}) when the request is granted. */
         final List<String> toCreate = new ArrayList<>();
         /** Names of all resources, in request order. */
         final List<String> names = new ArrayList<>();
@@ -2084,19 +2110,20 @@ public class LockableResourcesManager extends GlobalConfiguration {
     }
 
     /**
-     * Creates the missing resources of a share request that is being granted, as ephemeral resources.
+     * Creates the missing resources of a share request that is being granted, as ephemeral resources
+     * (as regular ones when {@link #isKeepEphemeralResources()} is set).
      * Unlike {@link #createResource} this does not process the queue, because it is called from the
      * queue scan itself. Must be called under {@link #syncResources}.
      */
     @NonNull
-    private List<LockableResource> createEphemeralResources(@NonNull List<String> names) {
+    private List<LockableResource> createMissingResources(@NonNull List<String> names) {
         List<LockableResource> created = new ArrayList<>();
         for (String name : names) {
             LockableResource r = new LockableResource(name);
-            r.setEphemeral(true);
+            r.setEphemeral(!keepEphemeralResources);
             this.resources.add(r);
             created.add(r);
-            LOGGER.fine("Ephemeral resource created for a share request: " + r);
+            LOGGER.fine("Resource created for a share request: " + r);
         }
         if (!created.isEmpty()) {
             cachedCandidates.invalidateAll();
@@ -2141,7 +2168,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
         if (plan == null) {
             return null;
         }
-        List<LockableResource> created = createEphemeralResources(plan.toCreate);
+        List<LockableResource> created = createMissingResources(plan.toCreate);
         List<LockableResource> toStart = new ArrayList<>(plan.toStart);
         toStart.addAll(created);
         if (!toStart.isEmpty() && !lock(toStart, build, reason, shareId, shareHolderEntry)) {
@@ -2320,7 +2347,8 @@ public class LockableResourcesManager extends GlobalConfiguration {
 
     // ---------------------------------------------------------------------------
     /**
-     * Creates the resource if it does not exist and ephemeral resources are allowed.
+     * Creates the resource if it does not exist and ephemeral resources are allowed. The resource is
+     * ephemeral, or a regular one when {@link #isKeepEphemeralResources()} is set.
      *
      * @param name the resource name
      * @return true if resource was created, false if it already exists or ephemeral resources are
@@ -2333,7 +2361,8 @@ public class LockableResourcesManager extends GlobalConfiguration {
         }
         name = Util.fixEmptyAndTrim(name);
         LockableResource resource = new LockableResource(name);
-        resource.setEphemeral(true);
+        // with keepEphemeralResources the resource is a regular one and stays after it is released
+        resource.setEphemeral(!keepEphemeralResources);
 
         return this.addResource(resource, /*doSave*/ true);
     }
