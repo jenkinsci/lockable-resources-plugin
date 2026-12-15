@@ -12,6 +12,7 @@ import hudson.model.AutoCompletionCandidates;
 import hudson.model.Descriptor;
 import hudson.model.Item;
 import hudson.util.FormValidation;
+import hudson.util.ListBoxModel;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -66,6 +67,25 @@ public class LockStepResource extends AbstractDescribableImpl<LockStepResource> 
     @CheckForNull
     @SuppressFBWarnings(value = "PA_PUBLIC_PRIMITIVE_ATTRIBUTE", justification = "Preserve API compatibility.")
     public String reason = null;
+
+    /** Optional per-resource lock mode ({@code EXCLUSIVE} or {@code SHARED}). Null inherits the main lock step's mode. */
+    @CheckForNull
+    private String lockMode = null;
+
+    /** Null inherits the main lock step's lock mode. */
+    @CheckForNull
+    public String getLockMode() {
+        return lockMode;
+    }
+
+    @DataBoundSetter
+    public void setLockMode(@Nullable String lockMode) {
+        if (lockMode == null || lockMode.trim().isEmpty()) {
+            this.lockMode = null;
+        } else {
+            this.lockMode = LockMode.parse(lockMode).name();
+        }
+    }
 
     LockStepResource(@Nullable String resource, @Nullable String label, int quantity) {
         this(resource, label, quantity, null);
@@ -125,9 +145,13 @@ public class LockStepResource extends AbstractDescribableImpl<LockStepResource> 
             return "Group: " + group + (quantity > 0 ? ", Quantity: " + quantity : "");
         }
         String description = toString(resource, label, candidates, quantity, reason);
-        return group != null && !ResourceGroup.DEFAULT_NAME.equals(group)
-                ? description + ", Group: " + group
-                : description;
+        if (group != null && !ResourceGroup.DEFAULT_NAME.equals(group)) {
+            description += ", Group: " + group;
+        }
+        if (lockMode != null && LockMode.parse(lockMode) == LockMode.SHARED) {
+            description += ", Mode: SHARED";
+        }
+        return description;
     }
 
     public static String toString(String resource, String label, int quantity) {
@@ -169,6 +193,9 @@ public class LockStepResource extends AbstractDescribableImpl<LockStepResource> 
     }
 
     void validate(boolean allowEmptyOrNullValues, @Nullable String inheritedGroup) {
+        if (lockMode != null) {
+            LockMode.parse(lockMode);
+        }
         LockableResourcesManager.get().validateGroupExists(group == null ? inheritedGroup : group);
         validate(resource, label, candidates, null, group != null, 0, false, allowEmptyOrNullValues);
         if (resource == null && LockableResourcesManager.get().isFailFastOnInsufficientResources()) {
@@ -435,6 +462,34 @@ public class LockStepResource extends AbstractDescribableImpl<LockStepResource> 
             }
             if (resourceLabel != null && !LockableResourcesManager.get().isValidLabel(resourceLabel)) {
                 return FormValidation.error(Messages.error_labelDoesNotExist(resourceLabel));
+            }
+            return FormValidation.ok();
+        }
+
+        @RequirePOST
+        public ListBoxModel doFillLockModeItems(@AncestorInPath Item item) {
+            ListBoxModel items = new ListBoxModel();
+            if (!hasConfigurePermission(item)) {
+                return items;
+            }
+            items.add("Default (inherit)", "");
+            for (LockMode mode : LockMode.values()) {
+                items.add(mode.name());
+            }
+            return items;
+        }
+
+        @RequirePOST
+        public static FormValidation doCheckLockMode(@QueryParameter String value, @AncestorInPath Item item) {
+            if (!hasConfigurePermission(item)) {
+                return FormValidation.ok();
+            }
+            if (value != null && !value.trim().isEmpty()) {
+                try {
+                    LockMode.parse(value);
+                } catch (IllegalArgumentException e) {
+                    return FormValidation.error(e.getMessage());
+                }
             }
             return FormValidation.ok();
         }

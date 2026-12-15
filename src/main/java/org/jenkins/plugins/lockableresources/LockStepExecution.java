@@ -146,6 +146,7 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                     requirement.setGroup(resource.getGroup());
                     requirement.setGroupOnly(
                             resource.resource == null && resource.label == null && resource.candidates == null);
+                    requirement.setLockMode(LockMode.parse(resource.getLockMode()));
                     resourceHolderList.add(requirement);
                 }
                 LockedResourcesBuildAction.addLog(run, resourceNames, "try", step.toString(), step.shareId);
@@ -172,22 +173,23 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                     return false;
                 }
                 // determine if there are enough resources available to proceed
-                available = lrm.getAvailableResources(resourceHolderList, logger, resourceSelectStrategy);
-                if (available == null || available.isEmpty()) {
-                    LOGGER.fine("No available resources: " + available);
+                LinkedHashMap<LockableResource, LockMode> availableWithModes =
+                        lrm.getAvailableResourcesWithModes(resourceHolderList, logger, resourceSelectStrategy);
+                if (availableWithModes == null || availableWithModes.isEmpty()) {
+                    LOGGER.fine("No available resources: " + availableWithModes);
                     return onLockFailed(logger, resourceHolderList);
                 }
 
                 // The plain hold records its block too, so a nested lock(shareId: ...) of this build can join it.
-                if (!lrm.lock(available, run, step.reason, null, entry)) {
+                if (!lrm.lock(availableWithModes, run, step.reason, null, entry)) {
                     // this here is very defensive code, and you will probably never hit it. (hopefully)
-                    LOGGER.warning("Internal program error: Can not lock resources: " + available);
+                    LOGGER.warning("Internal program error: Can not lock resources: " + availableWithModes.keySet());
                     return onLockFailed(logger, resourceHolderList);
                 }
 
                 // since LockableResource contains transient variables, they cannot be correctly serialized
                 // hence we use their unique resource names and properties
-                for (LockableResource resource : available) {
+                for (LockableResource resource : availableWithModes.keySet()) {
                     lockedResources.put(resource.getName(), resource.getProperties());
                 }
                 LockStepExecution.proceed(

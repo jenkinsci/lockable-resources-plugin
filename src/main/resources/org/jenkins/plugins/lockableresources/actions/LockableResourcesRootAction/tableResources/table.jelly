@@ -133,7 +133,14 @@ THE SOFTWARE.
                 </j:when>
                 <!-- Locked by job -->
                 <j:when test="${resource.locked}">
-                  ${%resource.status.locked}
+                  <j:choose>
+                    <j:when test="${resource.sharedLocked}">
+                      ${%resource.status.sharedLocked(resource.sharedHolderCount)}
+                    </j:when>
+                    <j:otherwise>
+                      ${%resource.status.locked}
+                    </j:otherwise>
+                  </j:choose>
                   <!-- Lock block is over, the resource waits for its release delay (onReleaseDelay / onCancelDelay) -->
                   <st:include page="_releaseDelay.jelly" it="${resource}"/>
                 </j:when>

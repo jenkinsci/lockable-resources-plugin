@@ -6,6 +6,7 @@
 package org.jenkins.plugins.lockableresources.queue;
 
 import edu.umd.cs.findbugs.annotations.CheckForNull;
+import edu.umd.cs.findbugs.annotations.NonNull;
 import edu.umd.cs.findbugs.annotations.Nullable;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import hudson.EnvVars;
@@ -15,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import org.jenkins.plugins.lockableresources.LockMode;
 import org.jenkins.plugins.lockableresources.LockableResource;
 import org.jenkins.plugins.lockableresources.LockableResourcesManager;
 import org.jenkins.plugins.lockableresources.RequiredResourcesProperty;
@@ -33,6 +35,18 @@ public class LockableResourcesStruct implements Serializable {
     public String label;
     private String group;
     private boolean groupOnly;
+    private LockMode lockMode;
+
+    /** Returns the lock mode for this requirement, defaulting to {@link LockMode#EXCLUSIVE}. */
+    @NonNull
+    public LockMode getLockMode() {
+        return LockMode.defaultIfNull(lockMode);
+    }
+
+    /** Sets the lock mode for this requirement. */
+    public void setLockMode(@Nullable LockMode lockMode) {
+        this.lockMode = LockMode.defaultIfNull(lockMode);
+    }
 
     /** @since TODO */
     @Restricted(NoExternalUse.class)
@@ -104,6 +118,8 @@ public class LockableResourcesStruct implements Serializable {
 
         requiredNumber = env.expand(property.getResourceNumber());
         if (requiredNumber != null && requiredNumber.equals("0")) requiredNumber = null;
+
+        lockMode = LockMode.parse(property.getLockMode());
     }
 
     /**
@@ -221,6 +237,9 @@ public class LockableResourcesStruct implements Serializable {
         }
         if (!ResourceGroup.DEFAULT_NAME.equals(getGroup())) {
             str += ", Group: " + getGroup();
+        }
+        if (getLockMode() == LockMode.SHARED) {
+            str += ", Lock mode: SHARED";
         }
         return str;
     }

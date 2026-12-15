@@ -12,10 +12,12 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.io.Serializable;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import org.jenkins.plugins.lockableresources.LockMode;
 import org.jenkinsci.plugins.workflow.steps.StepContext;
 import org.kohsuke.accmod.Restricted;
 import org.kohsuke.accmod.restrictions.NoExternalUse;
@@ -87,6 +89,9 @@ public class QueuedContextStruct implements Serializable {
 
     // cached candidates
     public transient List<String> candidates = null;
+
+    // cached per-candidate lock modes matching {@link #candidates}
+    public transient Map<String, LockMode> candidateModes = null;
 
     private static final Logger LOGGER = Logger.getLogger(QueuedContextStruct.class.getName());
 
