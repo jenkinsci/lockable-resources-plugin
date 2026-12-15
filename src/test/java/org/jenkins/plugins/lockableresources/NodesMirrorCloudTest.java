@@ -9,6 +9,7 @@ import hudson.model.Node;
 import hudson.slaves.AbstractCloudComputer;
 import hudson.slaves.AbstractCloudSlave;
 import hudson.slaves.CloudRetentionStrategy;
+import hudson.slaves.RetentionStrategy;
 import java.time.Duration;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -65,10 +66,9 @@ class NodesMirrorCloudTest {
         Node agent = getCloudAgent(j);
         assertNodeResource(agent);
 
-        // MockCloud keeps idle agents for 1 minute and Jenkins checks retention once a minute.
-        // Use the shortest idle retention (0 minutes) and run the check ourselves to keep the test fast.
-        CloudRetentionStrategy retention = new CloudRetentionStrategy(0);
-        ((AbstractCloudSlave) agent).setRetentionStrategy(retention);
+        // Jenkins also checks retention in the background (ComputerRetentionWork).
+        // Keep that check from removing the agent before we have seen the resource of the idle agent.
+        ((AbstractCloudSlave) agent).setRetentionStrategy(RetentionStrategy.NOOP);
         AbstractCloudComputer<?> computer = (AbstractCloudComputer<?>) agent.toComputer();
         assertNotNull(computer);
 
@@ -78,6 +78,10 @@ class NodesMirrorCloudTest {
         // the agent is still there until the retention strategy removes it
         assertNotNull(LockableResourcesManager.get().fromName(agent.getNodeName()));
 
+        // MockCloud keeps idle agents for 1 minute and Jenkins checks retention once a minute.
+        // Use the shortest idle retention (0 minutes) and run the check ourselves to keep the test fast.
+        CloudRetentionStrategy retention = new CloudRetentionStrategy(0);
+        ((AbstractCloudSlave) agent).setRetentionStrategy(retention);
         waitUntil(
                 () -> {
                     retention.check(computer);
