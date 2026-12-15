@@ -20,6 +20,9 @@
       <f:entry field="allowEphemeralResources">
         <f:checkbox title="${%configuration.allowEphemeralResources.title}"/>
       </f:entry>
+      <f:entry field="keepEphemeralResources">
+        <f:checkbox title="${%configuration.keepEphemeralResources.title}"/>
+      </f:entry>
       <f:entry field="requireDistinctResources">
         <f:checkbox title="${%configuration.requireDistinctResources.title}"/>
       </f:entry>

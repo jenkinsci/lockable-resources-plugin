@@ -307,6 +307,9 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
                     return FormValidation.ok();
                 } else if (LockableResourcesManager.get().isAllowEphemeralResources()) {
                     // the build creates missing resources as ephemeral ones, like the lock step does
+                    if (LockableResourcesManager.get().isKeepEphemeralResources()) {
+                        return FormValidation.warning(Messages.warning_resourceWillBeCreatedAndKept(wrongNames));
+                    }
                     return FormValidation.warning(Messages.warning_resourceWillBeCreated(wrongNames));
                 } else {
                     return FormValidation.error(Messages.error_resourceDoesNotExist(wrongNames));
