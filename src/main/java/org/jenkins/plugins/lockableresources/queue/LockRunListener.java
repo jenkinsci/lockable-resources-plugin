@@ -81,7 +81,7 @@ public class LockRunListener extends RunListener<Run<?, ?>> {
                         failGroupLock(lrm, proj, required, build, listener);
                         return;
                     }
-                    if (lrm.lock(required, build)) {
+                    if (lrm.lock(required, build, null, resources.getLockMode())) {
                         // build.addAction(LockedResourcesBuildAction.fromResources(required));
                         listener.getLogger().printf("%s acquired lock on %s%n", LOG_PREFIX, required);
                         LOGGER.info(build.getFullDisplayName() + " acquired lock on " + required);

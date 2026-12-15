@@ -47,7 +47,12 @@
               <strong class="lr-resource-detail__status jenkins-!-warning-color">${%status.locked}</strong>
             </j:when>
             <j:when test="${it.locked}">
-              <strong class="lr-resource-detail__status jenkins-!-warning-color">${%status.locked}</strong>
+              <strong class="lr-resource-detail__status jenkins-!-warning-color">
+                <j:choose>
+                  <j:when test="${it.sharedLocked}">${%status.sharedLocked(it.sharedHolderCount)}</j:when>
+                  <j:otherwise>${%status.locked}</j:otherwise>
+                </j:choose>
+              </strong>
               <st:include page="_releaseDelay.jelly"/>
             </j:when>
             <j:when test="${it.queued}">
