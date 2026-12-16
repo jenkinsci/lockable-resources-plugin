@@ -49,10 +49,15 @@ public final class LockableResourcesState implements Saveable {
      */
     private final List<QueuedContextStruct> queuedContexts = new ArrayList<>();
 
+    /**
+     * Creates the state store and loads it from its file. Jenkins creates the single instance as an
+     * extension; use {@link #get()} to reach it.
+     */
     public LockableResourcesState() {
         load();
     }
 
+    /** Returns the single instance. The first call creates it, which loads the state file. */
     @NonNull
     public static LockableResourcesState get() {
         return ExtensionList.lookupSingleton(LockableResourcesState.class);
@@ -64,6 +69,10 @@ public final class LockableResourcesState implements Saveable {
         get();
     }
 
+    /**
+     * The file this state is stored in: {@code org.jenkins.plugins.lockableresources.LockableResourcesState.xml}
+     * in {@code JENKINS_HOME}.
+     */
     static XmlFile getStateFile() {
         return new XmlFile(
                 Jenkins.XSTREAM2,
@@ -82,6 +91,11 @@ public final class LockableResourcesState implements Saveable {
         return queuedContexts;
     }
 
+    /**
+     * Writes the state file now. Does nothing when saving is disabled or a {@link BulkChange} on this object
+     * is open. A pending async save of {@link LockableResourcesManager} is written first. A failed write is
+     * logged, not thrown.
+     */
     @Override
     public void save() {
         LockableResourcesManager lrm = GlobalConfiguration.all().get(LockableResourcesManager.class);
@@ -111,6 +125,11 @@ public final class LockableResourcesState implements Saveable {
         }
     }
 
+    /**
+     * Reads the state file if it exists, then takes over queue entries from an old
+     * {@code LockableResourcesManager.xml}, see {@link #migrateLegacyQueue(boolean)}. A failed read is logged,
+     * not thrown.
+     */
     private void load() {
         XmlFile file = getStateFile();
         boolean existed = file.exists();
