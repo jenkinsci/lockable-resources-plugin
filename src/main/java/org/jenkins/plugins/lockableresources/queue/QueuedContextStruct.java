@@ -265,6 +265,16 @@ public class QueuedContextStruct implements Serializable {
         return this.lockableResourcesStruct;
     }
 
+    /**
+     * Tells whether a missing resource that this entry creates is kept after it is released: when one of
+     * its requests asked for it, see {@link LockableResourcesStruct#isKeepResource()}.
+     */
+    @Restricted(NoExternalUse.class)
+    public boolean isKeepResource() {
+        return lockableResourcesStruct != null
+                && lockableResourcesStruct.stream().anyMatch(r -> r != null && r.isKeepResource());
+    }
+
     @Restricted(NoExternalUse.class)
     /*
      * Gets the resource description for logging messages.

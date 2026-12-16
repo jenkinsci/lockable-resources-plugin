@@ -111,12 +111,12 @@ class KeepEphemeralResourcesTest {
         RequiredResourcesProperty.DescriptorImpl d = new RequiredResourcesProperty.DescriptorImpl();
         LockableResourcesManager lrm = LockableResourcesManager.get();
 
-        FormValidation result = d.doCheckResourceNames("missing", null, false, null);
+        FormValidation result = d.doCheckResourceNames("missing", null, false, false, null);
         assertEquals(FormValidation.Kind.WARNING, result.kind);
         assertEquals(Messages.warning_resourceWillBeCreated(List.of("missing")), result.getMessage());
 
         lrm.setKeepEphemeralResources(true);
-        result = d.doCheckResourceNames("missing", null, false, null);
+        result = d.doCheckResourceNames("missing", null, false, false, null);
         assertEquals(FormValidation.Kind.WARNING, result.kind);
         assertEquals(Messages.warning_resourceWillBeCreatedAndKept(List.of("missing")), result.getMessage());
     }

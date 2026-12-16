@@ -7,8 +7,8 @@
     <li>
       <strong>Without <code>quantity</code></strong>: all listed resources are locked, like a list of named
       resources. A resource that does not exist is created as an ephemeral resource when ephemeral resources
-      are allowed (it is kept after the build when <em>Keep resources created by a build after they are
-      released</em> is enabled); otherwise it is skipped with a line in the build log. If none of the listed resources
+      are allowed (it is kept after the build when the step sets <code>keepResource: true</code> or
+      <em>Keep resources created by a build after they are released</em> is enabled); otherwise it is skipped with a line in the build log. If none of the listed resources
       exist then, the step fails. In a group other than <code>common</code> every listed resource must
       exist, as for <code>resource</code>.
     </li>

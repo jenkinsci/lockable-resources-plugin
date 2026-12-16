@@ -37,6 +37,9 @@
       <f:entry title="${%entry.lockTimeoutUnit.title}" field="lockTimeoutUnit">
         <f:select/>
       </f:entry>
+      <f:entry field="keepResource">
+        <f:checkbox title="${%entry.keepResource.title}"/>
+      </f:entry>
     </f:nested>
   </f:optionalBlock>
 </j:jelly>
