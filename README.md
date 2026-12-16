@@ -84,11 +84,28 @@ configuration, selection rules, migration, and examples.
 ### Keep resources that a build creates
 
 By default, a resource that a build creates because it asks for a name that does
-not exist is ephemeral: it is removed when no build uses it anymore. To keep such
-resources, enable **Keep resources created by a build after they are released**
-under **Manage Jenkins > System > Lockable Resources Manager**. A missing
-resource is then created as a regular resource and stays after the build
-releases it. This applies to the `lock` step and to freestyle jobs.
+not exist is ephemeral: it is removed when no build uses it anymore. You can keep
+such a resource instead: it is then created as a regular resource and stays
+after the build releases it. Choose this per `lock` step, per freestyle job, or
+for all of them.
+
+In a Pipeline, set `keepResource: true` on the `lock` step. It applies to the
+resources that this step creates: `resource`, `extra` resources, and
+`candidates` without a `quantity`.
+
+```groovy
+lock(resource: 'staging-db', keepResource: true) {
+  echo 'staging-db stays after this block'
+}
+```
+
+In a freestyle job, check **Keep resources this job creates after they are
+released** under **This build requires lockable resources**.
+
+To keep the resources of every `lock` step and every freestyle job, enable
+**Keep resources created by a build after they are released** under
+**Manage Jenkins > System > Lockable Resources Manager**. A resource is kept when
+the step or the job asks for it, or when this option is enabled.
 Configuration as Code uses:
 
 ```yaml
@@ -97,7 +114,8 @@ unclassified:
     keepEphemeralResources: true
 ```
 
-Things to know before you enable it:
+Resources that already exist are not changed, and nothing is created when
+ephemeral resources are not allowed. Things to know before you keep resources:
 
 - The resource is created when the build asks for it, so it stays even if the
   build is aborted while it waits.
@@ -243,7 +261,8 @@ preferences, not guarantees of a uniformly random complete assignment.
 
 - Without `quantity`, all listed resources are locked, like a list of named
   resources. A missing one is created as an ephemeral resource if ephemeral
-  resources are allowed (kept after the build when
+  resources are allowed (kept after the build when the step sets
+  [keepResource](#keep-resources-that-a-build-creates) or
   [keepEphemeralResources](#keep-resources-that-a-build-creates) is enabled), and
   is skipped with a line in the build log otherwise.
   If none of the listed resources exist then, the step fails. In a group other

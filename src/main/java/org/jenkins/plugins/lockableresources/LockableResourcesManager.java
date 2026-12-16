@@ -290,6 +290,19 @@ public class LockableResourcesManager extends GlobalConfiguration {
         return keepEphemeralResources;
     }
 
+    /**
+     * Tells whether a resource that a build creates on the fly is kept after it is released: when the
+     * lock step or the freestyle job asks for it ({@code keepResource}), or when the global
+     * {@link #isKeepEphemeralResources()} option is enabled.
+     *
+     * @param requested true when the lock step or the job asked to keep the resource it creates
+     * @return true if the resource is created as a regular resource, false if it is ephemeral
+     */
+    @Restricted(NoExternalUse.class)
+    public boolean shouldKeep(boolean requested) {
+        return requested || keepEphemeralResources;
+    }
+
     // ---------------------------------------------------------------------------
     /** C-tor */
     @SuppressFBWarnings(
@@ -838,10 +851,21 @@ public class LockableResourcesManager extends GlobalConfiguration {
     // ---------------------------------------------------------------------------
     @Restricted(NoExternalUse.class)
     public List<LockableResource> fromNames(final List<String> names, final boolean createResource) {
+        return fromNames(names, createResource, false);
+    }
+
+    // ---------------------------------------------------------------------------
+    /**
+     * Like {@link #fromNames(List, boolean)}; a resource that is created is kept after it is released
+     * when {@link #shouldKeep(boolean)} says so for {@code keepResource}.
+     */
+    @Restricted(NoExternalUse.class)
+    public List<LockableResource> fromNames(
+            final List<String> names, final boolean createResource, final boolean keepResource) {
         List<LockableResource> list = new ArrayList<>();
         for (String name : names) {
             // be sure it exists
-            if (createResource) this.createResource(name);
+            if (createResource) this.createResource(name, keepResource);
             LockableResource r = this.fromName(name);
             if (r != null) // this is probably bug, but nobody know
             list.add(r);
@@ -849,7 +873,8 @@ public class LockableResourcesManager extends GlobalConfiguration {
         return list;
     }
 
-    private List<LockableResource> fromNamesWithoutQueueProcessing(final List<String> names) {
+    private List<LockableResource> fromNamesWithoutQueueProcessing(
+            final List<String> names, final boolean keepResource) {
         List<String> toCreate = new ArrayList<>();
         for (String name : names) {
             if (this.fromName(name) == null) {
@@ -860,7 +885,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
             }
         }
         if (!toCreate.isEmpty()) {
-            createMissingResources(toCreate);
+            createMissingResources(toCreate, keepResource);
         }
         List<LockableResource> list = new ArrayList<>();
         for (String name : names) {
@@ -1839,7 +1864,13 @@ public class LockableResourcesManager extends GlobalConfiguration {
             // Missing resources are created by acquireSharedNow(). Creating them here with
             // createResource() would process the queue again and start this entry twice.
             List<LockableResource> acquired = acquireSharedNow(
-                    nextContext.candidates, build, shareId, entry, nextContext.getReason(), nextContext.getLogger());
+                    nextContext.candidates,
+                    build,
+                    shareId,
+                    entry,
+                    nextContext.getReason(),
+                    nextContext.getLogger(),
+                    nextContext.isKeepResource());
             if (acquired == null) {
                 // defensive; getNextQueuedContextEntry() just checked it
                 LOGGER.warning("Can not acquire shared resources: " + nextContext.candidates);
@@ -1850,7 +1881,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
             return true;
         }
         List<LockableResource> requiredResourceForNextContext =
-                this.fromNamesWithoutQueueProcessing(nextContext.candidates);
+                this.fromNamesWithoutQueueProcessing(nextContext.candidates, nextContext.isKeepResource());
         LOGGER.finest("nextContext real candidates: " + requiredResourceForNextContext);
         LinkedHashMap<LockableResource, LockMode> requiredWithAccess = new LinkedHashMap<>();
         Map<String, LockMode> accessModes = nextContext.candidateAccess;
@@ -2246,16 +2277,17 @@ public class LockableResourcesManager extends GlobalConfiguration {
 
     /**
      * Creates the missing resources of a share request that is being granted, as ephemeral resources
-     * (as regular ones when {@link #isKeepEphemeralResources()} is set).
+     * (as regular ones when {@link #shouldKeep(boolean)} says so for {@code keepResource}).
      * Unlike {@link #createResource} this does not process the queue, because it is called from the
      * queue scan itself. Must be called under {@link #syncResources}.
      */
     @NonNull
-    private List<LockableResource> createMissingResources(@NonNull List<String> names) {
+    private List<LockableResource> createMissingResources(@NonNull List<String> names, boolean keepResource) {
         List<LockableResource> created = new ArrayList<>();
+        boolean ephemeral = !shouldKeep(keepResource);
         for (String name : names) {
             LockableResource r = new LockableResource(name);
-            r.setEphemeral(!keepEphemeralResources);
+            r.setEphemeral(ephemeral);
             this.resources.add(r);
             created.add(r);
             LOGGER.fine("Resource created for a share request: " + r);
@@ -2282,8 +2314,27 @@ public class LockableResourcesManager extends GlobalConfiguration {
             @NonNull String shareHolderEntry,
             @CheckForNull String reason,
             @CheckForNull PrintStream logger) {
+        return acquireShared(names, build, shareId, shareHolderEntry, reason, logger, false);
+    }
+
+    /**
+     * Like {@link #acquireShared(List, Run, String, String, String, PrintStream)}; a missing resource
+     * that is created is kept after it is released when {@link #shouldKeep(boolean)} says so for
+     * {@code keepResource}.
+     */
+    @CheckForNull
+    @Restricted(NoExternalUse.class)
+    public List<LockableResource> acquireShared(
+            @NonNull List<String> names,
+            @NonNull Run<?, ?> build,
+            @NonNull String shareId,
+            @NonNull String shareHolderEntry,
+            @CheckForNull String reason,
+            @CheckForNull PrintStream logger,
+            boolean keepResource) {
         synchronized (syncResources) {
-            List<LockableResource> acquired = acquireSharedNow(names, build, shareId, shareHolderEntry, reason, logger);
+            List<LockableResource> acquired =
+                    acquireSharedNow(names, build, shareId, shareHolderEntry, reason, logger, keepResource);
             if (acquired == null) {
                 explainShareWait(names, build, shareId, logger);
             }
@@ -2298,12 +2349,13 @@ public class LockableResourcesManager extends GlobalConfiguration {
             @NonNull String shareId,
             @NonNull String shareHolderEntry,
             @CheckForNull String reason,
-            @CheckForNull PrintStream logger) {
+            @CheckForNull PrintStream logger,
+            boolean keepResource) {
         SharePlan plan = planShare(names, build, shareId);
         if (plan == null) {
             return null;
         }
-        List<LockableResource> created = createMissingResources(plan.toCreate);
+        List<LockableResource> created = createMissingResources(plan.toCreate, keepResource);
         List<LockableResource> toStart = new ArrayList<>(plan.toStart);
         toStart.addAll(created);
         if (!toStart.isEmpty() && !lock(toStart, build, reason, shareId, shareHolderEntry)) {
@@ -2418,8 +2470,14 @@ public class LockableResourcesManager extends GlobalConfiguration {
                         LOGGER.log(Level.WARNING, "Cannot record the holder entry of " + entry, e);
                         continue;
                     }
-                    List<LockableResource> acquired =
-                            acquireSharedNow(names, build, shareId, holderEntry, entry.getReason(), entry.getLogger());
+                    List<LockableResource> acquired = acquireSharedNow(
+                            names,
+                            build,
+                            shareId,
+                            holderEntry,
+                            entry.getReason(),
+                            entry.getLogger(),
+                            entry.isKeepResource());
                     if (acquired == null) {
                         continue;
                     }
@@ -2490,14 +2548,30 @@ public class LockableResourcesManager extends GlobalConfiguration {
      *     disabled
      */
     public boolean createResource(@CheckForNull String name) {
+        return createResource(name, false);
+    }
+
+    // ---------------------------------------------------------------------------
+    /**
+     * Creates the resource if it does not exist and ephemeral resources are allowed. The resource is
+     * a regular one, kept after it is released, when {@link #shouldKeep(boolean)} says so for
+     * {@code keepResource}, and ephemeral otherwise.
+     *
+     * @param name the resource name
+     * @param keepResource true when the lock step or the job asked to keep the resource
+     * @return true if resource was created, false if it already exists or ephemeral resources are
+     *     disabled
+     */
+    @Restricted(NoExternalUse.class)
+    public boolean createResource(@CheckForNull String name, boolean keepResource) {
         if (!allowEphemeralResources) {
             LOGGER.fine("Ephemeral resources are disabled, not creating resource: " + name);
             return false;
         }
         name = Util.fixEmptyAndTrim(name);
         LockableResource resource = new LockableResource(name);
-        // with keepEphemeralResources the resource is a regular one and stays after it is released
-        resource.setEphemeral(!keepEphemeralResources);
+        // a kept resource is a regular one and stays after it is released
+        resource.setEphemeral(!shouldKeep(keepResource));
 
         return this.addResource(resource, /*doSave*/ true);
     }
@@ -3009,7 +3083,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 // this is a little hack. The 'requiredResources.required' is a copy, and we need to find
                 // all of them in LRM
                 // Re-create missing ephemeral resources without re-entering proceedNextContext()
-                available = fromNamesWithoutQueueProcessing(getResourcesNames(requiredResources.required));
+                available = fromNamesWithoutQueueProcessing(getResourcesNames(requiredResources.required), requiredResources.isKeepResource());
 
                 if (available.stream().anyMatch(r -> !groupFilter.test(r))
                         || !this.areAllAvailable(available, mode, stopBefore)) {
@@ -3136,7 +3210,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 }
             } else if (requirement.required != null && !requirement.required.isEmpty()) {
                 List<String> names = getResourcesNames(requirement.required);
-                List<LockableResource> available = fromNamesWithoutQueueProcessing(names);
+                List<LockableResource> available = fromNamesWithoutQueueProcessing(names, requirement.isKeepResource());
                 if (available.size() != names.size()
                         || available.stream().anyMatch(r -> !groupFilter.test(r))
                         || !areAllAvailable(available, mode, stopBefore)) {

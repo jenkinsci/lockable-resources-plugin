@@ -7,7 +7,10 @@
           like a resource that was added by hand.</li>
     </ul>
     <p>
-      This applies to the <code>lock</code> step and to freestyle jobs. It has no effect when ephemeral
+      This applies to every <code>lock</code> step and every freestyle job. To keep the resources of one
+      <code>lock</code> step or one freestyle job only, leave this disabled and use the step's
+      <code>keepResource</code> parameter or the job's <em>Keep resources this job creates after they are
+      released</em> option instead. It has no effect when ephemeral
       resources are not allowed, because no resource is created then. Resources that already exist are not
       changed.
     </p>

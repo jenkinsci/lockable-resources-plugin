@@ -88,6 +88,13 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
      */
     private String access = LockMode.WRITE.name();
 
+    /**
+     * When true, a resource that the build creates because the job asks for a name that does not exist is a
+     * regular resource and stays after the build releases it. When false (default) it is ephemeral, unless the
+     * global {@link LockableResourcesManager#isKeepEphemeralResources()} option is enabled.
+     */
+    private boolean keepResource;
+
     @DataBoundConstructor
     public RequiredResourcesProperty(
             String resourceNames,
@@ -224,6 +231,17 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
         this.access = LockMode.parse(access).name();
     }
 
+    /** @since TODO */
+    public boolean isKeepResource() {
+        return keepResource;
+    }
+
+    /** @since TODO */
+    @DataBoundSetter
+    public void setKeepResource(boolean keepResource) {
+        this.keepResource = keepResource;
+    }
+
     @Extension
     public static class DescriptorImpl extends JobPropertyDescriptor {
 
@@ -279,6 +297,7 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
                 @QueryParameter String value,
                 @QueryParameter String labelName,
                 @QueryParameter boolean script,
+                @QueryParameter boolean keepResource,
                 @AncestorInPath Item item) {
             // check permission, security first
             checkPermission(item);
@@ -307,7 +326,7 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
                     return FormValidation.ok();
                 } else if (LockableResourcesManager.get().isAllowEphemeralResources()) {
                     // the build creates missing resources as ephemeral ones, like the lock step does
-                    if (LockableResourcesManager.get().isKeepEphemeralResources()) {
+                    if (LockableResourcesManager.get().shouldKeep(keepResource)) {
                         return FormValidation.warning(Messages.warning_resourceWillBeCreatedAndKept(wrongNames));
                     }
                     return FormValidation.warning(Messages.warning_resourceWillBeCreated(wrongNames));

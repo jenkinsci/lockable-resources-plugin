@@ -51,7 +51,7 @@ busy, so leave them out with `.findAll { r -> !r.disabled }` when they shall not
   ```
 
   A name that does not exist is created as an ephemeral resource when ephemeral resources are
-  allowed, and kept after the build when
+  allowed, and kept after the build when the step sets `keepResource: true` or
   [keepEphemeralResources](../../../README.md#keep-resources-that-a-build-creates) is enabled.
   Otherwise it is skipped with a line in the build log, and the step fails when none of the
   listed resources exist.
