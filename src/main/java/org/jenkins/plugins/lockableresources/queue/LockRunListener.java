@@ -197,8 +197,7 @@ public class LockRunListener extends RunListener<Run<?, ?>> {
             return;
         }
         LOGGER.info(build.getFullDisplayName());
-        LockableResourcesManager.get().unlockBuild(build);
-        LockableResourcesManager.get().unqueueBuild(build);
+        LockableResourcesManager.get().unqueueAndUnlockBuild(build);
     }
 
     @Override
@@ -209,7 +208,6 @@ public class LockRunListener extends RunListener<Run<?, ?>> {
             return;
         }
         LOGGER.info(build.getFullDisplayName());
-        LockableResourcesManager.get().unlockBuild(build);
-        LockableResourcesManager.get().unqueueBuild(build);
+        LockableResourcesManager.get().unqueueAndUnlockBuild(build);
     }
 }
