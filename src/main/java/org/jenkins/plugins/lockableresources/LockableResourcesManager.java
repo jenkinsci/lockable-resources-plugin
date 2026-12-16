@@ -2342,7 +2342,6 @@ public class LockableResourcesManager extends GlobalConfiguration {
      * field. Called once by {@link LockableResourcesState} while it loads. Must hold {@link #syncResources}.
      */
     @CheckForNull
-    @SuppressWarnings("deprecation")
     List<QueuedContextStruct> drainLegacyQueuedContexts() {
         List<QueuedContextStruct> legacy = this.queuedContexts;
         this.queuedContexts = null;
