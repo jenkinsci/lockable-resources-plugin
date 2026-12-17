@@ -601,4 +601,197 @@ class LockModeTest extends LockStepTestBase {
         j.assertBuildStatusSuccess(pb);
         assertTrue(res.isFree());
     }
+
+    @Test
+    void sharedHoldersBlockExclusiveUntilAllRelease(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        lrm.createResourceWithLabel("res-shared-blocks-ex", "lbl");
+        LockableResource res = lrm.fromName("res-shared-blocks-ex");
+        assertNotNull(res);
+
+        WorkflowJob jobA = j.jenkins.createProject(WorkflowJob.class, "shared-a");
+        jobA.setDefinition(new CpsFlowDefinition("""
+                lock(resource: 'res-shared-blocks-ex', lockMode: 'SHARED') {
+                  semaphore 'shared-blocks-ex-a'
+                }""", true));
+
+        WorkflowJob jobB = j.jenkins.createProject(WorkflowJob.class, "shared-b");
+        jobB.setDefinition(new CpsFlowDefinition("""
+                lock(resource: 'res-shared-blocks-ex', lockMode: 'SHARED') {
+                  semaphore 'shared-blocks-ex-b'
+                }""", true));
+
+        WorkflowJob jobC = j.jenkins.createProject(WorkflowJob.class, "exclusive-c");
+        jobC.setDefinition(new CpsFlowDefinition("""
+                lock(resource: 'res-shared-blocks-ex', lockMode: 'EXCLUSIVE') {
+                  echo 'exclusive-c acquired'
+                  semaphore 'shared-blocks-ex-c'
+                }""", true));
+
+        WorkflowRun runA = jobA.scheduleBuild2(0).waitForStart();
+        SemaphoreStep.waitForStart("shared-blocks-ex-a/1", runA);
+
+        WorkflowRun runB = jobB.scheduleBuild2(0).waitForStart();
+        SemaphoreStep.waitForStart("shared-blocks-ex-b/1", runB);
+
+        assertTrue(res.isSharedLocked());
+        assertEquals(2, res.getSharedHolderCount());
+
+        WorkflowRun runC = jobC.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("is not free, waiting for execution", runC);
+        isPaused(runC, 1, 1);
+        assertEquals(1, lrm.getCurrentQueuedContext().size());
+
+        // Release A only: C must remain queued because B still holds a SHARED lock
+        SemaphoreStep.success("shared-blocks-ex-a/1", null);
+        j.waitForCompletion(runA);
+        j.assertBuildStatusSuccess(runA);
+
+        assertTrue(res.isSharedLocked());
+        assertEquals(1, res.getSharedHolderCount());
+        isPaused(runC, 1, 1);
+
+        // Release B: C must now acquire EXCLUSIVE and complete
+        SemaphoreStep.success("shared-blocks-ex-b/1", null);
+        j.waitForCompletion(runB);
+        j.assertBuildStatusSuccess(runB);
+
+        SemaphoreStep.waitForStart("shared-blocks-ex-c/1", runC);
+        assertTrue(res.isExclusiveLocked());
+        assertEquals(LockMode.EXCLUSIVE, res.getLockMode());
+
+        SemaphoreStep.success("shared-blocks-ex-c/1", null);
+        j.waitForCompletion(runC);
+        j.assertBuildStatusSuccess(runC);
+        j.assertLogContains("exclusive-c acquired", runC);
+        assertTrue(res.isFree());
+    }
+
+    @Test
+    void priorityOrdersExclusiveAndSharedWaiters(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        lrm.createResourceWithLabel("res-priority", "lbl");
+        LockableResource res = lrm.fromName("res-priority");
+        assertNotNull(res);
+
+        WorkflowJob jobA = j.jenkins.createProject(WorkflowJob.class, "prio-a");
+        jobA.setDefinition(new CpsFlowDefinition("""
+                lock(resource: 'res-priority', lockMode: 'EXCLUSIVE') {
+                  semaphore 'prio-a'
+                }""", true));
+
+        WorkflowJob jobB = j.jenkins.createProject(WorkflowJob.class, "prio-b-shared");
+        jobB.setDefinition(new CpsFlowDefinition("""
+                lock(resource: 'res-priority', lockMode: 'SHARED', priority: 1) {
+                  echo 'prio-b acquired'
+                  semaphore 'prio-b'
+                }""", true));
+
+        WorkflowJob jobC = j.jenkins.createProject(WorkflowJob.class, "prio-c-exclusive");
+        jobC.setDefinition(new CpsFlowDefinition("""
+                lock(resource: 'res-priority', lockMode: 'EXCLUSIVE', priority: 100) {
+                  echo 'prio-c acquired'
+                  semaphore 'prio-c'
+                }""", true));
+
+        // 1. Hold resource exclusively with Job A
+        WorkflowRun runA = jobA.scheduleBuild2(0).waitForStart();
+        SemaphoreStep.waitForStart("prio-a/1", runA);
+        assertTrue(res.isExclusiveLocked());
+
+        // 2. Queue Job B (SHARED, priority 1) and Job C (EXCLUSIVE, priority 100)
+        WorkflowRun runB = jobB.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("is not free, waiting for execution", runB);
+        isPaused(runB, 1, 1);
+
+        WorkflowRun runC = jobC.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("is not free, waiting for execution", runC);
+        isPaused(runC, 1, 1);
+
+        assertEquals(2, lrm.getCurrentQueuedContext().size());
+        assertEquals(100, lrm.getCurrentQueuedContext().get(0).getPriority());
+        assertEquals(1, lrm.getCurrentQueuedContext().get(1).getPriority());
+
+        // 3. Release A -> C (priority 100) acquires before B (priority 1)
+        SemaphoreStep.success("prio-a/1", null);
+        j.waitForCompletion(runA);
+        j.assertBuildStatusSuccess(runA);
+
+        SemaphoreStep.waitForStart("prio-c/1", runC);
+        assertTrue(res.isExclusiveLocked());
+        isPaused(runB, 1, 1);
+
+        // 4. Release C -> B acquires SHARED and completes
+        SemaphoreStep.success("prio-c/1", null);
+        j.waitForCompletion(runC);
+        j.assertBuildStatusSuccess(runC);
+        j.assertLogContains("prio-c acquired", runC);
+
+        SemaphoreStep.waitForStart("prio-b/1", runB);
+        assertTrue(res.isSharedLocked());
+
+        SemaphoreStep.success("prio-b/1", null);
+        j.waitForCompletion(runB);
+        j.assertBuildStatusSuccess(runB);
+        j.assertLogContains("prio-b acquired", runB);
+        assertTrue(res.isFree());
+    }
+
+    @Test
+    void manualReservationBlocksBothSharedAndExclusive(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        lrm.createResourceWithLabel("res-manual-reserve", "lbl");
+        LockableResource res = lrm.fromName("res-manual-reserve");
+        assertNotNull(res);
+
+        assertTrue(lrm.reserve(Collections.singletonList(res), "admin"));
+        assertTrue(res.isReserved());
+
+        WorkflowJob jobA = j.jenkins.createProject(WorkflowJob.class, "reserve-a-shared");
+        jobA.setDefinition(new CpsFlowDefinition("""
+                lock(resource: 'res-manual-reserve', lockMode: 'SHARED') {
+                  echo 'reserve-a acquired'
+                  semaphore 'reserve-a'
+                }""", true));
+
+        WorkflowJob jobB = j.jenkins.createProject(WorkflowJob.class, "reserve-b-exclusive");
+        jobB.setDefinition(new CpsFlowDefinition("""
+                lock(resource: 'res-manual-reserve', lockMode: 'EXCLUSIVE') {
+                  echo 'reserve-b acquired'
+                  semaphore 'reserve-b'
+                }""", true));
+
+        WorkflowRun runA = jobA.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("is reserved by admin", runA);
+        isPaused(runA, 1, 1);
+
+        WorkflowRun runB = jobB.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("is reserved by admin", runB);
+        isPaused(runB, 1, 1);
+
+        // Neither job entered its lock block while reserved
+        assertFalse(res.isLocked());
+        assertEquals(2, lrm.getCurrentQueuedContext().size());
+
+        // Unreserve -> queued jobs acquire and complete cleanly
+        lrm.unreserve(Collections.singletonList(res));
+
+        SemaphoreStep.waitForStart("reserve-a/1", runA);
+        assertTrue(res.isSharedLocked());
+        isPaused(runB, 1, 1);
+
+        SemaphoreStep.success("reserve-a/1", null);
+        j.waitForCompletion(runA);
+        j.assertBuildStatusSuccess(runA);
+        j.assertLogContains("reserve-a acquired", runA);
+
+        SemaphoreStep.waitForStart("reserve-b/1", runB);
+        assertTrue(res.isExclusiveLocked());
+
+        SemaphoreStep.success("reserve-b/1", null);
+        j.waitForCompletion(runB);
+        j.assertBuildStatusSuccess(runB);
+        j.assertLogContains("reserve-b acquired", runB);
+        assertTrue(res.isFree());
+    }
 }
