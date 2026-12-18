@@ -5,6 +5,7 @@
  */
 package org.jenkins.plugins.lockableresources.remote;
 
+import edu.umd.cs.findbugs.annotations.CheckForNull;
 import hudson.AbortException;
 import java.io.PrintStream;
 import java.util.logging.Level;
@@ -57,6 +58,37 @@ public final class RemoteLockRouting {
             return forced.trim();
         }
         return step.serverId;
+    }
+
+    /**
+     * {@link #isRemoteRequest(LockStep, LockableResourcesManager)} for any step that can name a {@code serverId}:
+     * {@code updateLock} follows {@code lock()}, so that in delegated mode neither of them reaches a local resource.
+     */
+    public static boolean isRemoteRequest(@CheckForNull String serverId, LockableResourcesManager lrm) {
+        if (serverId != null && !serverId.trim().isEmpty()) {
+            return true;
+        }
+        String forced = lrm.getForcedServerId();
+        return forced != null && !forced.trim().isEmpty();
+    }
+
+    /** {@link #effectiveServerId(LockStep, LockableResourcesManager, PrintStream)} for a bare DSL {@code serverId}. */
+    public static String effectiveServerId(
+            @CheckForNull String serverId, LockableResourcesManager lrm, PrintStream logger) {
+        String forced = lrm.getForcedServerId();
+        if (forced != null && !forced.trim().isEmpty()) {
+            if (serverId != null
+                    && !serverId.trim().isEmpty()
+                    && !serverId.trim().equals(forced.trim())) {
+                LockableResourcesManager.printLogs(
+                        "forcedServerId '" + forced + "' overrides DSL serverId '" + serverId + "'",
+                        Level.INFO,
+                        LOGGER,
+                        logger);
+            }
+            return forced.trim();
+        }
+        return serverId;
     }
 
     /** Looks up the configured {@link RemoteConnection} for {@code serverId}, or fails the build. */

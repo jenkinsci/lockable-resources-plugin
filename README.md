@@ -475,9 +475,12 @@ updateLock(resource: 'my-resource', disabledCause: null)
 
 The cause can also be set with Configuration as Code (`disabledCause` on a declared resource).
 
-On the *Lockable Resources* page, users with the *Configure* permission can disable a resource (a cause is required)
-and enable it again. A disabled resource is shown as *DISABLED* with its cause, and it can not be reserved, stolen
-or reassigned until it is enabled again.
+For a resource that a remote `lock(serverId: ...)` holds, add the `serverId` to update it on the server, see
+[Updating a resource you hold on a server](#updating-a-resource-you-hold-on-a-server).
+
+On the *Lockable Resources* page, users with the *Disable* permission (implied by *Configure*) can disable a resource
+(a cause is required) and enable it again. A disabled resource is shown as *DISABLED* with its cause, and it can not
+be reserved, stolen or reassigned until it is enabled again.
 
 To book a resource for a person at a fixed time, for example for manual testing, disable and enable it with two
 scheduled jobs. See [Book a resource for a time slot](src/doc/examples/book-a-resource-for-a-time-slot.md).
@@ -618,6 +621,9 @@ the queue on the server is shared between local and remote waiters. The exceptio
 error. A remote lock **fails closed**:
 if the server cannot be reached, the step fails rather than running the block unlocked.
 
+`updateLock` works on the resource a remote lock holds as well, see
+[Updating a resource you hold on a server](#updating-a-resource-you-hold-on-a-server).
+
 ### On the server (the controller that owns the resource)
 
 1. *Manage Jenkins* → *Configure System* → *Lockable Resources (Server)* → **Enable remote API**.
@@ -639,6 +645,48 @@ Add the server under *Lockable Resources (Client)* → **Remote servers**: a **S
 used in `serverId:`), the **Remote Jenkins URL**, and a **Credentials ID** - a username/password
 credential holding the server user's name and API token. Set **Client ID** to something that
 identifies this controller; it is what the server shows next to the lock.
+
+### Updating a resource you hold on a server
+
+Inside the `lock()` block that holds a resource on a server, `updateLock` with the same `serverId` changes that
+resource on the server. The typical use is taking a broken resource out of circulation before the lock is
+released, so that the next build does not get a resource nobody has looked at:
+
+```groovy
+lock(resource: 'plc-01', serverId: 'server-a') {
+  try {
+    runTests()
+  } catch (e) {
+    updateLock(serverId: 'server-a', resource: 'plc-01',
+               disabledCause: "Tests crashed in ${env.BUILD_URL}")
+    throw e
+  }
+}
+```
+
+The resource stays with the build until the block ends. It is then free but disabled: no waiting build gets it,
+including the ones that were already in the queue when it was disabled, until it is enabled again - with the
+*Enable* button on the server's *Lockable Resources* page, or with `disabledCause: null`. The server shows the
+cause as `[remote: <Client ID>] <cause>`.
+
+The options mean on the server what they mean locally, and the server carries them out with the same code. What
+differs is which resource can be named, and who has to be allowed to change it:
+
+* **Only a resource that the enclosing remote `lock()` of this build holds.** A remote `updateLock` therefore never
+  creates a resource on the server: `createResource` changes nothing for a resource the build holds (it exists, as
+  locally), and naming a resource the build does not hold fails the step.
+* **The server checks the permission that the same change needs on its *Lockable Resources* page**, for the user
+  whose API token the client uses, besides *RemoteUse*: *Disable* for `disabledCause`, *Configure* for the labels,
+  `createResource` and `deleteResource`, *Reserve* for `setNote`. Without it the step fails and nothing is changed.
+  To allow it for some clients only, give each client controller its own user on the server.
+* `deleteResource` fails, as it does locally for a resource that is locked.
+* **It fails closed**, like the remote `lock()`: an error from the server fails the step, and so does a server of an
+  older plugin version, which does not have this call.
+* With **Forced server ID** (delegated mode) `updateLock` goes to the server with or without `serverId`, as `lock()`
+  does, since no local resource can be reached from a pipeline then.
+
+The same call is available over REST for tools that are not Jenkins, see
+[remote-api-curl.md](src/doc/examples/remote-api-curl.md).
 
 ### Delegated mode
 
@@ -881,10 +929,11 @@ Permission | Implied by | Description
 View | Jenkins.READ | See the lockable resources page and resource status.
 Configure | Jenkins.ADMINISTER | Create, edit, and delete resources.
 Unlock | Jenkins.ADMINISTER | Manually unlock a resource.
-Reserve | Jenkins.ADMINISTER | Reserve or unreserve a resource.
+Reserve | Jenkins.ADMINISTER | Reserve or unreserve a resource, and edit its note.
 Steal | Jenkins.ADMINISTER | Steal a lock from another build.
+Disable | Configure | Disable or enable a resource: take it out of service and put it back.
 Queue | Jenkins.ADMINISTER | Reorder the lock wait queue.
-RemoteUse | Jenkins.ADMINISTER | Acquire and release locks through the [remote lock REST API](#remote-lockable-resources). Grant it to the machine users whose API tokens remote client controllers use.
+RemoteUse | Jenkins.ADMINISTER | Acquire and release locks through the [remote lock REST API](#remote-lockable-resources). Grant it to the machine users whose API tokens remote client controllers use. To change a resource that such a lock holds with `updateLock`, the user also needs the permission for that change, see [Updating a resource you hold on a server](#updating-a-resource-you-hold-on-a-server).
 
 All mutating permissions default to `ADMINISTER`, preserving existing behavior. Admins can delegate individual permissions to specific roles without granting full admin access.
 
