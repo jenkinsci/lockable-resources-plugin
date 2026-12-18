@@ -218,6 +218,8 @@ public class LockableResourcesRootAction implements RootAction {
                 }
             }
         }
+        queueItems +=
+                LockableResourcesManager.get().getCurrentRemoteQueueEntries().size();
         String oldestWaitTime = null;
         if (oldestBuildName != null && oldestQueuedAt < Long.MAX_VALUE) {
             long elapsed = System.currentTimeMillis() - oldestQueuedAt;

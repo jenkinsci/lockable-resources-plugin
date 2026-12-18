@@ -549,6 +549,31 @@ class LockableResourcesRootActionTest extends LockStepTestBase {
 
     // ---------------------------------------------------------------------------
     @Test
+    void testSummaryCountsRemoteQueueEntries() throws Exception {
+        // The Overview card counted only the local pipeline waiters, so a remote API request that waited
+        // for a busy resource was listed in the Queue tab but not in the queue figure of the card.
+        LockableResourcesManager.get().setRemoteApiEnabled(true);
+        LockableResourcesManager.get().setExposeLabel("remote-ok");
+        LockableResourcesManager.get().createResourceWithLabel("summary-res", "remote-ok");
+        assertTrue(LRM.reserve(List.of(LRM.fromName("summary-res")), USER), "the resource is busy");
+
+        SecurityContextHolder.getContext().setAuthentication(this.admin.impersonate2());
+        LockableResourcesRootAction action = new LockableResourcesRootAction();
+        assertEquals(0, action.getSummary().getQueueItems(), "nothing waits yet");
+
+        String lockId = RemoteLockManager.get()
+                .enqueue(remoteRequest("summary-res", 0), "client-summary")
+                .getLockId();
+        try {
+            assertEquals(1, action.getQueue().getAll().size(), "the Queue tab lists the remote request");
+            assertEquals(1, action.getSummary().getQueueItems(), "and the Overview card counts it");
+        } finally {
+            RemoteLockManager.get().release(lockId);
+        }
+    }
+
+    // ---------------------------------------------------------------------------
+    @Test
     void testRemoteTabShowsWhatThisControllerHoldsRemotely() throws Exception {
         // The client side of the page: these resources belong to another controller, so they cannot
         // appear in the Resources tab, and until now they appeared nowhere at all.
