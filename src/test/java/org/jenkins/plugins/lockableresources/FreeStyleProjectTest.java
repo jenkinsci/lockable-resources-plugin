@@ -515,6 +515,21 @@ class FreeStyleProjectTest {
         assertEquals(2, count, "Expected exactly 2 resources to be locked");
     }
 
+    @Test
+    void emptyResourceNumberLocksNamedResourcesInFolder(JenkinsRule j) throws Exception {
+        LockableResourcesManager.get().createResourceWithLabel("resource1", "label1");
+
+        FreeStyleProject p = j.createFolder("folder").createProject(FreeStyleProject.class, "project");
+        p.addProperty(new RequiredResourcesProperty("resource1", "resourceNameVar", "${COUNT}", null, null));
+        p.addProperty(new ParametersDefinitionProperty(new StringParameterDefinition("COUNT", "", "Empty means all")));
+        p.getBuildersList().add(new PrinterBuilder());
+
+        FreeStyleBuild b = j.buildAndAssertSuccess(p);
+
+        j.assertLogContains("resourceNameVar: resource1", b);
+        assertFalse(LockableResourcesManager.get().fromName("resource1").isQueued());
+    }
+
     public static class PrinterBuilder extends TestBuilder {
 
         @Override

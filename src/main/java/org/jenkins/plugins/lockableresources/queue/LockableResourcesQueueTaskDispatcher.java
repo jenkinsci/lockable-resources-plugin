@@ -150,7 +150,7 @@ public class LockableResourcesQueueTaskDispatcher extends QueueTaskDispatcher {
             boolean queued;
             try {
                 queued = LockableResourcesManager.get()
-                        .queue(resources.required, item.getId(), project.getFullDisplayName(), resources.getGroup());
+                        .queue(resources.required, item.getId(), project.getFullName(), resources.getGroup());
             } catch (IllegalArgumentException e) {
                 return new BecauseResourcesQueueFailed(resources, e);
             }
