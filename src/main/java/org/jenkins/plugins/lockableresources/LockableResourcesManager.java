@@ -1462,16 +1462,57 @@ public class LockableResourcesManager extends GlobalConfiguration {
     }
 
     public void unlockBuild(@Nullable Run<?, ?> build) {
+        if (freeResourcesOfBuild(build)) {
+            scheduleQueueMaintenance();
+        }
+    }
 
+    // ---------------------------------------------------------------------------
+    /**
+     * Cleans up after a build that is completed or deleted: removes the queued contexts of the build
+     * and then unlocks the resources the build still holds, both under one {@link #syncResources}
+     * block.
+     *
+     * <p>The queued contexts are removed first, so the resources freed here are not handed to a
+     * request of this build that is still waiting. They are removed even when the build holds no
+     * resources.
+     *
+     * <p>The Jenkins queue is notified after the lock is released, as
+     * {@link #scheduleQueueMaintenance()} asks for.
+     *
+     * @param build the completed or deleted build; nothing happens when it is {@code null}
+     */
+    public void unqueueAndUnlockBuild(@Nullable Run<?, ?> build) {
         if (build == null) {
             return;
+        }
+        boolean freed;
+        synchronized (syncResources) {
+            unqueueBuild(build);
+            freed = freeResourcesOfBuild(build);
+        }
+        if (freed) {
+            scheduleQueueMaintenance();
+        }
+    }
+
+    // ---------------------------------------------------------------------------
+    /**
+     * Does the work of {@link #unlockBuild(Run)}, but the caller notifies the Jenkins queue outside the lock.
+     *
+     * @return true when resources were freed, so the caller has to call {@link #scheduleQueueMaintenance()}
+     */
+    private boolean freeResourcesOfBuild(@Nullable Run<?, ?> build) {
+
+        if (build == null) {
+            return false;
         }
 
         LockedResourcesBuildAction action = LockedResourcesBuildAction.findAndInitAction(build);
         List<String> resourcesInUse = action.getReadOnlyResourcesInUse();
 
         if (resourcesInUse.isEmpty()) {
-            return;
+            return false;
         }
         String buildId = build.getExternalizableId();
         List<LockableResource> toFree = new ArrayList<>();
@@ -1498,9 +1539,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 save();
             }
         }
-        if (!toFree.isEmpty()) {
-            scheduleQueueMaintenance();
-        }
+        return !toFree.isEmpty();
     }
 
     // ---------------------------------------------------------------------------
@@ -3372,6 +3411,22 @@ public class LockableResourcesManager extends GlobalConfiguration {
             }
         }
         return false;
+    }
+
+    // ---------------------------------------------------------------------------
+    /**
+     * Removes all queued contexts of a finished build. After a hard kill the step context can no
+     * longer resolve its build, so dead (invalid) entries are removed as well.
+     */
+    public void unqueueBuild(@Nullable Run<?, ?> build) {
+        if (build == null) {
+            return;
+        }
+        synchronized (syncResources) {
+            if (this.queuedContexts.removeIf(entry -> entry.getBuild() == build || !entry.isValid())) {
+                save();
+            }
+        }
     }
 
     // ---------------------------------------------------------------------------
