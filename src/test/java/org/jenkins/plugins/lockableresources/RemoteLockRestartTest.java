@@ -8,7 +8,9 @@ package org.jenkins.plugins.lockableresources;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.List;
+import org.jenkins.plugins.lockableresources.remote.RemoteApiClient;
 import org.jenkins.plugins.lockableresources.remote.RemoteServerFixture;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
@@ -46,6 +48,7 @@ class RemoteLockRestartTest extends LockStepTestBase {
                 LockableResourcesManager manager = LockableResourcesManager.get();
                 manager.setRemotes(List.of(new RemoteConnection("server-a", remote.baseUrl(), "")));
                 manager.setClientId("client-jenkins-a");
+                warmUpHttpClient(remote);
 
                 WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "queued-across-restart");
                 p.setDefinition(new CpsFlowDefinition("""
@@ -88,6 +91,7 @@ class RemoteLockRestartTest extends LockStepTestBase {
                 LockableResourcesManager manager = LockableResourcesManager.get();
                 manager.setRemotes(List.of(new RemoteConnection("server-a", remote.baseUrl(), "")));
                 manager.setClientId("client-jenkins-a");
+                warmUpHttpClient(remote);
 
                 WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "held-across-restart");
                 p.setDefinition(new CpsFlowDefinition("""
@@ -136,6 +140,7 @@ class RemoteLockRestartTest extends LockStepTestBase {
                 LockableResourcesManager manager = LockableResourcesManager.get();
                 manager.setRemotes(List.of(new RemoteConnection("server-a", remote.baseUrl(), "")));
                 manager.setClientId("client-jenkins-a");
+                warmUpHttpClient(remote);
 
                 WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "paused-across-restart");
                 p.setDefinition(new CpsFlowDefinition("""
@@ -163,5 +168,19 @@ class RemoteLockRestartTest extends LockStepTestBase {
         } finally {
             remote.stop();
         }
+    }
+
+    /**
+     * Makes one request to the fixture before the build sends its first one.
+     *
+     * <p>Each test here starts a fresh controller, so the build's acquire is often the first HTTP request
+     * this JVM makes. That request pays for loading and compiling the whole HTTP client, which takes
+     * about ten times as long as a later request, and it has to finish within the lock step's fixed
+     * five second timeout. On a busy CI agent that is not always enough. A request made here, with a
+     * timeout of its own, pays that cost up front, so the build only measures the remote round trip.
+     */
+    private static void warmUpHttpClient(RemoteServerFixture remote) throws Exception {
+        new RemoteApiClient(Duration.ofSeconds(60))
+                .listResources(new RemoteConnection("warm-up", remote.baseUrl(), ""), "");
     }
 }
