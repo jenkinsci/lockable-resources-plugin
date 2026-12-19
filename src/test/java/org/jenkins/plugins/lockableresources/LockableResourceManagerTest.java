@@ -33,15 +33,13 @@ class LockableResourceManagerTest {
 
         assertEquals(
                 "Only resource label, groovy expression, or resource names can be defined, not more than one.",
-                d.doCheckResourceNames("resource1", null, true, false, null).getMessage());
+                d.doCheckResourceNames("resource1", null, true, null).getMessage());
         assertEquals(
                 "Only resource label, groovy expression, or resource names can be defined, not more than one.",
-                d.doCheckResourceNames("resource1", "some-label", false, false, null)
-                        .getMessage());
+                d.doCheckResourceNames("resource1", "some-label", false, null).getMessage());
         assertEquals(
                 "Only resource label, groovy expression, or resource names can be defined, not more than one.",
-                d.doCheckResourceNames("resource1", "some-label", true, false, null)
-                        .getMessage());
+                d.doCheckResourceNames("resource1", "some-label", true, null).getMessage());
         assertEquals(
                 "Only resource label, groovy expression, or resource names can be defined, not more than one.",
                 d.doCheckLabelName("some-label", "resource1", false, null).getMessage());
@@ -52,7 +50,7 @@ class LockableResourceManagerTest {
                 "Only resource label, groovy expression, or resource names can be defined, not more than one.",
                 d.doCheckLabelName("some-label", "resource1", true, null).getMessage());
 
-        assertEquals(FormValidation.ok(), d.doCheckResourceNames("resource1", null, false, false, null));
+        assertEquals(FormValidation.ok(), d.doCheckResourceNames("resource1", null, false, null));
         assertEquals(FormValidation.ok(), d.doCheckLabelName("some-label", null, false, null));
 
         j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
@@ -74,19 +72,19 @@ class LockableResourceManagerTest {
         User user = User.get("user", true, Collections.emptyMap());
         SecurityContextHolder.getContext().setAuthentication(user.impersonate2());
         // the 'user' has no permission
-        assertThrows(AccessDeniedException3.class, () -> d.doCheckResourceNames("resource1", null, false, false, item));
+        assertThrows(AccessDeniedException3.class, () -> d.doCheckResourceNames("resource1", null, false, item));
         assertThrows(AccessDeniedException3.class, () -> d.doCheckLabelName("some-label", null, false, item));
         assertThrows(AccessDeniedException3.class, () -> d.doCheckGroup("${GROUP}", null, null, item));
 
         User cfg_user = User.get("cfg_user", true, Collections.emptyMap());
         SecurityContextHolder.getContext().setAuthentication(cfg_user.impersonate2());
-        assertEquals(FormValidation.ok(), d.doCheckResourceNames("resource1", null, false, false, item));
+        assertEquals(FormValidation.ok(), d.doCheckResourceNames("resource1", null, false, item));
         assertEquals(FormValidation.ok(), d.doCheckLabelName("some-label", null, false, item));
         assertEquals(FormValidation.ok(), d.doCheckGroup(null, "resource1", null, item));
 
         User manager = User.get("manager", true, Collections.emptyMap());
         SecurityContextHolder.getContext().setAuthentication(manager.impersonate2());
-        assertEquals(FormValidation.ok(), d.doCheckResourceNames("resource1", null, false, false, item));
+        assertEquals(FormValidation.ok(), d.doCheckResourceNames("resource1", null, false, item));
         assertEquals(FormValidation.ok(), d.doCheckLabelName("some-label", null, false, item));
     }
 
@@ -107,11 +105,10 @@ class LockableResourceManagerTest {
         assertEquals(FormValidation.ok(), d.doCheckGroup("missing", "prefix-${DEVICE}", null, null));
         assertEquals(FormValidation.ok(), d.doCheckGroup("missing", null, "${LABEL}", null));
 
-        assertEquals(FormValidation.ok(), d.doCheckResourceNames(null, null, false, false, null));
+        assertEquals(FormValidation.ok(), d.doCheckResourceNames(null, null, false, null));
         assertEquals(FormValidation.ok(), d.doCheckLabelName(null, null, false, null));
         assertEquals(FormValidation.ok(), d.doCheckResourceNumber(null, null, null, null, null));
-        assertEquals(
-                FormValidation.Kind.WARNING, d.doCheckResourceNames("shared ${DEVICE}", null, false, false, null).kind);
+        assertEquals(FormValidation.Kind.WARNING, d.doCheckResourceNames("shared ${DEVICE}", null, false, null).kind);
         assertEquals(FormValidation.Kind.WARNING, d.doCheckLabelName("${LABEL}", null, false, null).kind);
         assertEquals(FormValidation.Kind.WARNING, d.doCheckResourceNumber("${COUNT}", null, "device", null, null).kind);
     }
@@ -125,16 +122,16 @@ class LockableResourceManagerTest {
         lrm.fromName("existing").setEphemeral(false);
 
         lrm.setAllowEphemeralResources(true);
-        FormValidation result = d.doCheckResourceNames("existing missing", null, false, false, null);
+        FormValidation result = d.doCheckResourceNames("existing missing", null, false, null);
         assertEquals(FormValidation.Kind.WARNING, result.kind);
         assertEquals(Messages.warning_resourceWillBeCreated(List.of("missing")), result.getMessage());
 
         lrm.setAllowEphemeralResources(false);
-        result = d.doCheckResourceNames("existing missing", null, false, false, null);
+        result = d.doCheckResourceNames("existing missing", null, false, null);
         assertEquals(FormValidation.Kind.ERROR, result.kind);
         assertEquals(Messages.error_resourceDoesNotExist(List.of("missing")), result.getMessage());
 
-        assertEquals(FormValidation.ok(), d.doCheckResourceNames("existing", null, false, false, null));
+        assertEquals(FormValidation.ok(), d.doCheckResourceNames("existing", null, false, null));
     }
 
     @Test

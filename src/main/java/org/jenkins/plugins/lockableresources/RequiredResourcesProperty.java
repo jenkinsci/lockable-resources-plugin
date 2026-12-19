@@ -33,6 +33,7 @@ import org.kohsuke.stapler.AncestorInPath;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.DataBoundSetter;
 import org.kohsuke.stapler.QueryParameter;
+import org.kohsuke.stapler.Stapler;
 import org.kohsuke.stapler.StaplerRequest2;
 import org.kohsuke.stapler.interceptor.RequirePOST;
 
@@ -292,13 +293,32 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
             return null;
         }
 
+        /**
+         * Validates the resource names of the job form.
+         *
+         * <p>This method keeps its original signature, so callers compiled against older releases still
+         * link, and it stays the only {@code doCheckResourceNames} method, so Stapler and the form find one
+         * check method. The form also sends the state of the <em>keepResource</em> checkbox, through the
+         * {@code checkDependsOn} attribute in {@code config.jelly}, and it is read from the request here.
+         */
         @RequirePOST
         public FormValidation doCheckResourceNames(
                 @QueryParameter String value,
                 @QueryParameter String labelName,
                 @QueryParameter boolean script,
-                @QueryParameter boolean keepResource,
                 @AncestorInPath Item item) {
+            StaplerRequest2 req = Stapler.getCurrentRequest2();
+            boolean keepResource = req != null && Boolean.parseBoolean(req.getParameter("keepResource"));
+            return checkResourceNames(value, labelName, script, keepResource, item);
+        }
+
+        /**
+         * Does the work of {@link #doCheckResourceNames(String, String, boolean, Item)}.
+         *
+         * @param keepResource true when the job asks to keep the resources that its builds create
+         */
+        FormValidation checkResourceNames(
+                String value, String labelName, boolean script, boolean keepResource, Item item) {
             // check permission, security first
             checkPermission(item);
 

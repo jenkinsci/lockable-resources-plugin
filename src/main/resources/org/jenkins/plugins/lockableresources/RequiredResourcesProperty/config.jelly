@@ -19,7 +19,11 @@
         <f:textbox/>
       </f:entry>
       <f:entry title="${%entry.resourceNames.title}" field="resourceNames">
-        <f:textbox autoCompleteDelimChar=" "/>
+        <!-- also send keepResource, which doCheckResourceNames reads from the request -->
+        <j:set var="resourceNamesCheck" value="${descriptor.getCheckMethod('resourceNames')}"/>
+        <f:textbox autoCompleteDelimChar=" "
+          checkUrl="${resourceNamesCheck.toStemUrl()}"
+          checkDependsOn="${resourceNamesCheck.dependsOn} keepResource"/>
       </f:entry>
       <f:entry title="${%entry.labelName.title}" field="labelName">
         <f:textbox autoCompleteDelimChar=" "/>
