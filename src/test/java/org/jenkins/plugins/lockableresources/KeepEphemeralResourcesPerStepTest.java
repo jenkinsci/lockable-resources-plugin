@@ -1,5 +1,6 @@
 package org.jenkins.plugins.lockableresources;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -8,10 +9,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import hudson.model.FreeStyleBuild;
 import hudson.model.FreeStyleProject;
+import hudson.model.Item;
 import hudson.model.Items;
+import hudson.model.Queue;
+import hudson.model.queue.QueueTaskFuture;
 import hudson.util.FormValidation;
+import java.lang.reflect.Method;
+import java.net.URL;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import org.htmlunit.HttpMethod;
+import org.htmlunit.WebRequest;
+import org.htmlunit.html.HtmlInput;
+import org.htmlunit.html.HtmlPage;
 import org.jenkins.plugins.lockableresources.util.Constants;
 import org.jenkinsci.plugins.structs.describable.DescribableModel;
 import org.jenkinsci.plugins.structs.describable.UninstantiatedDescribable;
@@ -218,6 +229,29 @@ class KeepEphemeralResourcesPerStepTest {
 
     @Test
     @Issue("381")
+    void queuedFreestyleJobKeepsResourceItCreatesWhenAsked(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        WorkflowJob holder = j.jenkins.createProject(WorkflowJob.class, "holder");
+        holder.setDefinition(new CpsFlowDefinition("lock('kept-queued-freestyle') { semaphore 'holder' }", true));
+        WorkflowRun h = holder.scheduleBuild2(0).waitForStart();
+        SemaphoreStep.waitForStart("holder/1", h);
+        assertTrue(lrm.fromName("kept-queued-freestyle").isEphemeral());
+
+        // the freestyle build waits in the queue while the holder has the ephemeral resource
+        FreeStyleProject f = freestyle(j, "kept-queued-freestyle", true);
+        QueueTaskFuture<FreeStyleBuild> future = f.scheduleBuild2(0);
+        TestHelpers.waitForQueue(j.jenkins, f, Queue.BlockedItem.class);
+        assertTrue(j.jenkins.getQueue().getItem(f) instanceof Queue.BlockedItem);
+
+        SemaphoreStep.success("holder/1", null);
+        j.assertBuildStatusSuccess(j.waitForCompletion(h));
+        FreeStyleBuild b = j.assertBuildStatusSuccess(future);
+        j.assertLogContains("acquired lock on [kept-queued-freestyle]", b);
+        assertKept("kept-queued-freestyle");
+    }
+
+    @Test
+    @Issue("381")
     void freestyleConfigRoundTrip(JenkinsRule j) throws Exception {
         LockableResourcesManager.get().createResourceWithLabel("existing", null);
         FreeStyleProject f = freestyle(j, "existing", true);
@@ -251,12 +285,52 @@ class KeepEphemeralResourcesPerStepTest {
     void freestyleFormWarningFollowsTheJobOption(JenkinsRule j) {
         RequiredResourcesProperty.DescriptorImpl d = new RequiredResourcesProperty.DescriptorImpl();
 
-        FormValidation result = d.doCheckResourceNames("missing", null, false, false, null);
+        FormValidation result = d.checkResourceNames("missing", null, false, false, null);
         assertEquals(FormValidation.Kind.WARNING, result.kind);
         assertEquals(Messages.warning_resourceWillBeCreated(List.of("missing")), result.getMessage());
 
-        result = d.doCheckResourceNames("missing", null, false, true, null);
+        result = d.checkResourceNames("missing", null, false, true, null);
         assertEquals(FormValidation.Kind.WARNING, result.kind);
         assertEquals(Messages.warning_resourceWillBeCreatedAndKept(List.of("missing")), result.getMessage());
+    }
+
+    @Test
+    @Issue("381")
+    void freestyleFormSendsTheJobOptionToTheResourceCheck(JenkinsRule j) throws Exception {
+        // one check method, with the signature that older releases had
+        List<Method> checks = Arrays.stream(RequiredResourcesProperty.DescriptorImpl.class.getMethods())
+                .filter(m -> m.getName().equals("doCheckResourceNames"))
+                .toList();
+        assertEquals(1, checks.size());
+        assertArrayEquals(
+                new Class<?>[] {String.class, String.class, boolean.class, Item.class},
+                checks.get(0).getParameterTypes());
+
+        FreeStyleProject f = freestyle(j, "missing", false);
+        JenkinsRule.WebClient wc = j.createWebClient();
+        wc.getOptions().setJavaScriptEnabled(false);
+        HtmlPage page = wc.getPage(f, "configure");
+        HtmlInput input = page.getElementByName("_.resourceNames");
+        String checkUrl = input.getAttribute("checkUrl");
+        assertTrue(checkUrl.endsWith("/checkResourceNames"), checkUrl);
+        assertEquals("labelName script keepResource", input.getAttribute("checkDependsOn"));
+
+        // the check reads the checkbox from the request
+        String path = f.getUrl() + "descriptorByName/" + RequiredResourcesProperty.class.getName()
+                + "/checkResourceNames?value=missing";
+        String created = Messages.warning_resourceWillBeCreated(List.of("missing"));
+        String kept = Messages.warning_resourceWillBeCreatedAndKept(List.of("missing"));
+        String response = check(j, wc, path);
+        assertTrue(response.contains(created) && !response.contains(kept), response);
+        response = check(j, wc, path + "&keepResource=false");
+        assertTrue(response.contains(created) && !response.contains(kept), response);
+        response = check(j, wc, path + "&keepResource=true");
+        assertTrue(response.contains(kept) && !response.contains(created), response);
+    }
+
+    private static String check(JenkinsRule j, JenkinsRule.WebClient wc, String path) throws Exception {
+        WebRequest request = new WebRequest(new URL(j.getURL(), path), HttpMethod.POST);
+        wc.addCrumb(request);
+        return wc.getPage(request).getWebResponse().getContentAsString();
     }
 }

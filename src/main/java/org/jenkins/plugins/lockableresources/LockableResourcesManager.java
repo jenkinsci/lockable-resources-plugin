@@ -275,6 +275,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
      * Sets whether resources created on the fly by a build are kept after they are released.
      *
      * @param keepEphemeralResources true to keep such resources as regular resources
+     * @since TODO
      */
     @DataBoundSetter
     public void setKeepEphemeralResources(boolean keepEphemeralResources) {
@@ -285,6 +286,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
      * Returns whether resources created on the fly by a build are kept after they are released.
      *
      * @return true if such resources are created as regular resources and are not removed
+     * @since TODO
      */
     public boolean isKeepEphemeralResources() {
         return keepEphemeralResources;
