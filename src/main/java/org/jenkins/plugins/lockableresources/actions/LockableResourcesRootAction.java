@@ -218,6 +218,9 @@ public class LockableResourcesRootAction implements RootAction {
                 }
             }
         }
+        // The Queue tab shows one row per remote request too (see getQueue()), so count those rows here as well.
+        queueItems +=
+                LockableResourcesManager.get().getCurrentRemoteQueueEntries().size();
         String oldestWaitTime = null;
         if (oldestBuildName != null && oldestQueuedAt < Long.MAX_VALUE) {
             long elapsed = System.currentTimeMillis() - oldestQueuedAt;

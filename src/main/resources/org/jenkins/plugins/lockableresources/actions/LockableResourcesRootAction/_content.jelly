@@ -197,7 +197,8 @@
                   <span class="lr-overview-stat__number">${summary.queueItems}</span>
                   <span class="lr-overview-stat__label">${%overview.queueWaiting}</span>
                 </div>
-                <j:if test="${summary.queueItems > 0}">
+                <!-- remote requests have no build to link, so only show the details when there is one to show -->
+                <j:if test="${summary.oldestBuildName != null or summary.mostContendedResource != null}">
                   <div class="lr-queue-details">
                     <j:if test="${summary.oldestBuildName != null}">
                       <div class="lr-queue-section">
