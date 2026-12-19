@@ -6,8 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import hudson.EnvVars;
 import hudson.model.Item;
 import hudson.model.User;
 import hudson.security.AccessDeniedException3;
@@ -22,9 +24,13 @@ import org.jenkins.plugins.lockableresources.LockStepTestBase;
 import org.jenkins.plugins.lockableresources.LockableResource;
 import org.jenkins.plugins.lockableresources.LockableResourcesManager;
 import org.jenkins.plugins.lockableresources.RemoteConnection;
+import org.jenkins.plugins.lockableresources.RequiredResourcesProperty;
+import org.jenkins.plugins.lockableresources.queue.LockableResourcesStruct;
+import org.jenkins.plugins.lockableresources.queue.QueuedContextStruct;
 import org.jenkins.plugins.lockableresources.remote.RemoteClientRegistry;
 import org.jenkins.plugins.lockableresources.remote.RemoteLockManager;
 import org.jenkins.plugins.lockableresources.remote.RemoteLockRequest;
+import org.jenkinsci.plugins.scriptsecurity.sandbox.groovy.SecureGroovyScript;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
@@ -545,6 +551,34 @@ class LockableResourcesRootActionTest extends LockStepTestBase {
     private static RemoteLockRequest remoteRequest(String resource, int priority) {
         return new RemoteLockRequest(
                 resource, null, 0, null, false, "SEQUENTIAL", false, null, priority, 0, "MINUTES", null);
+    }
+
+    // ---------------------------------------------------------------------------
+    @Test
+    void testQueueEntryWithoutLabelIsNotALabelRequest() throws Exception {
+        // A request without a label keeps it as "" (never null), so labelsMatch() reported every queue
+        // entry as a label request and the script and Groovy classification of the queue was unreachable.
+        QueuedContextStruct context = mock(QueuedContextStruct.class);
+        LRM.createResource("label-check-res");
+
+        LockableResourcesStruct byName = new LockableResourcesStruct(List.of("label-check-res"), null, 0);
+        LockableResourcesRootAction.Queue.QueueStruct named =
+                new LockableResourcesRootAction.Queue.QueueStruct(byName, context);
+        assertTrue(named.resourcesMatch(), "a request by name lists its resources");
+        assertFalse(named.labelsMatch(), "a request by name has no label");
+
+        LockableResourcesStruct byLabel = new LockableResourcesStruct(null, "label-check-board", 1);
+        LockableResourcesRootAction.Queue.QueueStruct labelled =
+                new LockableResourcesRootAction.Queue.QueueStruct(byLabel, context);
+        assertTrue(labelled.labelsMatch(), "a request by label has a label");
+
+        RequiredResourcesProperty property =
+                new RequiredResourcesProperty(null, null, null, null, new SecureGroovyScript("true", true, null));
+        LockableResourcesStruct byScript = new LockableResourcesStruct(property, new EnvVars());
+        LockableResourcesRootAction.Queue.QueueStruct scripted =
+                new LockableResourcesRootAction.Queue.QueueStruct(byScript, context);
+        assertTrue(scripted.scriptMatch(), "a request by script has a script");
+        assertFalse(scripted.labelsMatch(), "a request by script has no label");
     }
 
     // ---------------------------------------------------------------------------
