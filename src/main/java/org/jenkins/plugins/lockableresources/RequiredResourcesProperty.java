@@ -33,6 +33,7 @@ import org.kohsuke.stapler.AncestorInPath;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.DataBoundSetter;
 import org.kohsuke.stapler.QueryParameter;
+import org.kohsuke.stapler.Stapler;
 import org.kohsuke.stapler.StaplerRequest2;
 import org.kohsuke.stapler.interceptor.RequirePOST;
 
@@ -81,6 +82,13 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
      * Time unit for {@link #lockTimeout}. Defaults to MINUTES.
      */
     private String lockTimeoutUnit = "MINUTES";
+
+    /**
+     * When true, a resource that the build creates because the job asks for a name that does not exist is a
+     * regular resource and stays after the build releases it. When false (default) it is ephemeral, unless the
+     * global {@link LockableResourcesManager#isKeepEphemeralResources()} option is enabled.
+     */
+    private boolean keepResource;
 
     @DataBoundConstructor
     public RequiredResourcesProperty(
@@ -208,6 +216,17 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
         this.lockTimeoutUnit = lockTimeoutUnit;
     }
 
+    /** @since TODO */
+    public boolean isKeepResource() {
+        return keepResource;
+    }
+
+    /** @since TODO */
+    @DataBoundSetter
+    public void setKeepResource(boolean keepResource) {
+        this.keepResource = keepResource;
+    }
+
     @Extension
     public static class DescriptorImpl extends JobPropertyDescriptor {
 
@@ -258,12 +277,32 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
             return null;
         }
 
+        /**
+         * Validates the resource names of the job form.
+         *
+         * <p>This method keeps its original signature, so callers compiled against older releases still
+         * link, and it stays the only {@code doCheckResourceNames} method, so Stapler and the form find one
+         * check method. The form also sends the state of the <em>keepResource</em> checkbox, through the
+         * {@code checkDependsOn} attribute in {@code config.jelly}, and it is read from the request here.
+         */
         @RequirePOST
         public FormValidation doCheckResourceNames(
                 @QueryParameter String value,
                 @QueryParameter String labelName,
                 @QueryParameter boolean script,
                 @AncestorInPath Item item) {
+            StaplerRequest2 req = Stapler.getCurrentRequest2();
+            boolean keepResource = req != null && Boolean.parseBoolean(req.getParameter("keepResource"));
+            return checkResourceNames(value, labelName, script, keepResource, item);
+        }
+
+        /**
+         * Does the work of {@link #doCheckResourceNames(String, String, boolean, Item)}.
+         *
+         * @param keepResource true when the job asks to keep the resources that its builds create
+         */
+        FormValidation checkResourceNames(
+                String value, String labelName, boolean script, boolean keepResource, Item item) {
             // check permission, security first
             checkPermission(item);
 
@@ -291,6 +330,9 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
                     return FormValidation.ok();
                 } else if (LockableResourcesManager.get().isAllowEphemeralResources()) {
                     // the build creates missing resources as ephemeral ones, like the lock step does
+                    if (LockableResourcesManager.get().shouldKeep(keepResource)) {
+                        return FormValidation.warning(Messages.warning_resourceWillBeCreatedAndKept(wrongNames));
+                    }
                     return FormValidation.warning(Messages.warning_resourceWillBeCreated(wrongNames));
                 } else {
                     return FormValidation.error(Messages.error_resourceDoesNotExist(wrongNames));

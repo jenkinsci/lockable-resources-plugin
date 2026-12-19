@@ -119,7 +119,7 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                         if (resource.candidates != null) {
                             // without a quantity, candidates are locked like named resources
                             for (String name : resource.candidates) {
-                                addNamedResource(name, resources, lrm, logger);
+                                addNamedResource(name, resources, lrm, step.keepResource, logger);
                                 if (lrm.fromName(name) == null) {
                                     LockableResourcesManager.printLogs(
                                             "Candidate [" + name + "] does not exist and ephemeral resources are"
@@ -136,7 +136,7 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                             }
                             resourceNames.addAll(resources);
                         } else if (resource.resource != null) {
-                            addNamedResource(resource.resource, resources, lrm, logger);
+                            addNamedResource(resource.resource, resources, lrm, step.keepResource, logger);
                             resourceNames.addAll(resources);
                         } else {
                             resourceNames.add("N/A");
@@ -144,6 +144,8 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                         requirement = new LockableResourcesStruct(resources, resource.label, resource.quantity);
                     }
                     requirement.setGroup(resource.getGroup());
+                    // carried into the queue, so a resource created while this step waits follows the same rule
+                    requirement.setKeepResource(step.keepResource);
                     requirement.setGroupOnly(
                             resource.resource == null && resource.label == null && resource.candidates == null);
                     resourceHolderList.add(requirement);
@@ -152,7 +154,8 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                 String entry = shareHolderEntry(run, getContext());
                 if (step.shareId != null) {
                     // validate() allows only named resources with a share id
-                    available = lrm.acquireShared(resourceNames, run, step.shareId, entry, step.reason, logger);
+                    available = lrm.acquireShared(
+                            resourceNames, run, step.shareId, entry, step.reason, logger, step.keepResource);
                     if (available == null) {
                         return onLockFailed(logger, resourceHolderList);
                     }
@@ -220,11 +223,17 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
     // ---------------------------------------------------------------------------
     /**
      * Adds a resource requested by name, creating it first when it does not exist and ephemeral resources are
-     * allowed. Used for {@code resource} and for {@code candidates} without a quantity.
+     * allowed. Used for {@code resource}, {@code extra} resources and {@code candidates} without a quantity.
+     * The created resource is kept after it is released when {@code keepResource} is set, see
+     * {@link LockableResourcesManager#shouldKeep(boolean)}.
      */
     private static void addNamedResource(
-            String name, List<String> resources, LockableResourcesManager lrm, PrintStream logger) {
-        if (lrm.createResource(name)) {
+            String name,
+            List<String> resources,
+            LockableResourcesManager lrm,
+            boolean keepResource,
+            PrintStream logger) {
+        if (lrm.createResource(name, keepResource)) {
             LockableResourcesManager.printLogs(
                     "Resource [" + name + "] did not exist. Created.", Level.FINE, LOGGER, logger);
         }

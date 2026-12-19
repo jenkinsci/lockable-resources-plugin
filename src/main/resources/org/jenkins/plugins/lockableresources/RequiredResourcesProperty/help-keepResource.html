@@ -1,0 +1,17 @@
+<div>
+  <p>
+    Controls what happens to a resource that a build of this job creates because a name in
+    <em>Resources</em> does not exist (an ephemeral resource, see <em>Allow ephemeral resources</em> in the
+    system configuration).
+  </p>
+  <ul>
+    <li><b>Unchecked (default):</b> The resource is ephemeral. It is removed when no build uses it anymore.</li>
+    <li><b>Checked:</b> The resource is created as a regular resource. It stays after the build releases it,
+        like a resource that was added by hand.</li>
+  </ul>
+  <p>
+    The resource is also kept when <em>Keep resources created by a build after they are released</em> is
+    enabled in the system configuration. Resources that already exist are not changed, and nothing is created
+    when ephemeral resources are not allowed.
+  </p>
+</div>
