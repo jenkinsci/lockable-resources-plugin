@@ -1,0 +1,7 @@
+unclassified:
+  lockableResourcesManager:
+    declaredResources:
+      - name: "server"
+        labels: "test-servers"
+        executors: 8
+      - name: "device"

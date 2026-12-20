@@ -1863,6 +1863,7 @@ public class LockableResourcesRootAction implements RootAction {
         String description;
         String labels;
         String group;
+        String executors;
         List<LockableResourceProperty> properties = new ArrayList<>();
 
         String contentType = req.getContentType();
@@ -1874,6 +1875,7 @@ public class LockableResourcesRootAction implements RootAction {
             description = Util.fixEmptyAndTrim(json.optString("description", null));
             labels = Util.fixEmptyAndTrim(json.optString("labels", null));
             group = Util.fixEmptyAndTrim(json.optString("group", null));
+            executors = Util.fixEmptyAndTrim(json.optString("executors", null));
             properties = parsePropertiesFromJson(json);
         } else {
             // Form-encoded (e.g. from tests)
@@ -1881,10 +1883,16 @@ public class LockableResourcesRootAction implements RootAction {
             description = Util.fixEmptyAndTrim(req.getParameter("description"));
             labels = Util.fixEmptyAndTrim(req.getParameter("labels"));
             group = Util.fixEmptyAndTrim(req.getParameter("group"));
+            executors = Util.fixEmptyAndTrim(req.getParameter("executors"));
         }
 
         if (name == null) {
             rsp.sendError(400, "Resource name is required.");
+            return;
+        }
+        int executorCount = parseExecutors(name, executors);
+        if (executorCount < 1) {
+            rsp.sendError(400, Messages.error_invalidExecutors(name, executors));
             return;
         }
 
@@ -1896,6 +1904,7 @@ public class LockableResourcesRootAction implements RootAction {
 
         LockableResource resource = new LockableResource(name);
         resource.setGroup(group);
+        resource.setExecutors(executorCount);
 
         if (description != null) {
             resource.setDescription(description);
@@ -1914,6 +1923,24 @@ public class LockableResourcesRootAction implements RootAction {
         }
 
         rsp.forwardToPreviousPage(req);
+    }
+
+    // ---------------------------------------------------------------------------
+    /**
+     * Parses the executor count sent by the resource editor.
+     *
+     * @return the count, 1 when none was sent, or 0 when the value is not a positive number
+     */
+    private static int parseExecutors(String name, @CheckForNull String executors) {
+        if (executors == null) {
+            return 1;
+        }
+        try {
+            return Math.max(0, Integer.parseInt(executors));
+        } catch (NumberFormatException e) {
+            LOGGER.fine(() -> "Invalid executor count '" + executors + "' for resource " + name);
+            return 0;
+        }
     }
 
     // ---------------------------------------------------------------------------
@@ -1955,7 +1982,28 @@ public class LockableResourcesRootAction implements RootAction {
                 return;
             }
 
+            int executorCount = resource.getExecutors();
+            if (json.has("executors")) {
+                // optional, so that an editor which does not know the field keeps the current count;
+                // a field that is sent must hold a count, an empty one must not reset it to the default
+                String executors = Util.fixEmptyAndTrim(json.optString("executors", null));
+                if (executors == null) {
+                    rsp.sendError(400, Messages.error_missingExecutors(name));
+                    return;
+                }
+                executorCount = parseExecutors(name, executors);
+                if (executorCount < 1) {
+                    rsp.sendError(400, Messages.error_invalidExecutors(name, executors));
+                    return;
+                }
+                if (resource.isEphemeral() && executorCount > 1) {
+                    rsp.sendError(400, Messages.error_ephemeralResourceExecutors(name));
+                    return;
+                }
+            }
+
             resource.setDescription(Util.fixEmptyAndTrim(json.optString("description", null)));
+            resource.setExecutors(executorCount);
             resource.setLabelsFromString(Util.fixEmptyAndTrim(json.optString("labels", null)));
             if (json.has("group")) {
                 resource.setGroup(Util.fixEmptyAndTrim(json.optString("group", null)));

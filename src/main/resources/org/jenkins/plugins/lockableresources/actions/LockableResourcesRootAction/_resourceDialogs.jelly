@@ -29,6 +29,12 @@
               <div class="jenkins-!-color-secondary">${%add.resource.dialog.groupHint}</div>
             </div>
             <div class="jenkins-form-item">
+              <label class="jenkins-form-label">${%add.resource.dialog.executors}</label>
+              <input type="number" name="executors" class="jenkins-input" min="1" step="1" value="1" />
+              <div class="error lr-executors-error" hidden="hidden">${%add.resource.dialog.executorsInvalid}</div>
+              <div class="jenkins-!-color-secondary">${%add.resource.dialog.executorsHint}</div>
+            </div>
+            <div class="jenkins-form-item">
               <label class="jenkins-form-label">${%add.resource.dialog.properties}</label>
               <div class="lr-properties-container">
                 <!-- dynamic property rows inserted here by JS -->
