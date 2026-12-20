@@ -175,6 +175,27 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                     lrm.admitJoinableContexts();
                     return false;
                 }
+                if (lrm.isExecutorRequest(resourceHolderList)) {
+                    // a named resource with more than one executor: take executors, not the whole resource
+                    available = lrm.acquireExecutors(resourceHolderList, run, entry, step.reason, logger);
+                    if (available == null) {
+                        return onLockFailed(logger, resourceHolderList);
+                    }
+                    for (LockableResource resource : available) {
+                        lockedResources.put(resource.getName(), resource.getProperties());
+                    }
+                    LockStepExecution.proceed(
+                            lockedResources,
+                            getContext(),
+                            step.toString(),
+                            step.variable,
+                            entry,
+                            null,
+                            step.onReleaseDelay,
+                            step.onCancelDelay);
+                    lrm.admitJoinableContexts();
+                    return false;
+                }
                 // determine if there are enough resources available to proceed
                 LinkedHashMap<LockableResource, LockMode> availableWithAccess =
                         lrm.getAvailableResourcesWithAccess(resourceHolderList, logger, resourceSelectStrategy);
@@ -546,9 +567,17 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                             onCancelDelay));
             if (variable != null && !variable.isEmpty()) {
                 Map<String, String> resourceLabels = new LinkedHashMap<>();
+                // executors this block holds, for the resources it took executors of
+                LinkedHashMap<String, Integer> resourceExecutors = new LinkedHashMap<>();
                 for (String resourceName : resourceNames) {
                     LockableResource resource = LockableResourcesManager.get().fromName(resourceName);
                     resourceLabels.put(resourceName, resource == null ? "" : resource.getLabelsAsString());
+                    int executors = resource == null || shareHolderEntry == null
+                            ? 0
+                            : resource.getExecutorHold(shareHolderEntry);
+                    if (executors > 0) {
+                        resourceExecutors.put(resourceName, executors);
+                    }
                 }
                 // set the variable for the duration of the block
                 bodyInvoker.withContext(EnvironmentExpander.merge(
@@ -557,8 +586,11 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
 
                             @Override
                             public void expand(@NonNull EnvVars env) {
+                                // null for an expander serialized by an older version of the plugin
+                                Map<String, Integer> executors =
+                                        resourceExecutors != null ? resourceExecutors : Collections.emptyMap();
                                 Map<String, String> variables =
-                                        buildLockEnvVars(variable, lockedResources, resourceLabels);
+                                        buildLockEnvVars(variable, lockedResources, resourceLabels, executors);
                                 if (variables == null) {
                                     return;
                                 }
@@ -627,6 +659,21 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
             @edu.umd.cs.findbugs.annotations.CheckForNull String variable,
             @NonNull LinkedHashMap<String, List<LockableResourceProperty>> lockedResources,
             @NonNull Map<String, String> resourceLabels) {
+        return buildLockEnvVars(variable, lockedResources, resourceLabels, Collections.emptyMap());
+    }
+
+    /**
+     * As {@link #buildLockEnvVars(String, LinkedHashMap, Map)}, plus {@code X<n>_EXECUTORS} with the number
+     * of executors the block holds of each resource in {@code resourceExecutors}, and {@code X_EXECUTORS}
+     * for the first resource. Resources the block holds as a whole get no such variable.
+     */
+    @Restricted(NoExternalUse.class)
+    @edu.umd.cs.findbugs.annotations.CheckForNull
+    public static Map<String, String> buildLockEnvVars(
+            @edu.umd.cs.findbugs.annotations.CheckForNull String variable,
+            @NonNull LinkedHashMap<String, List<LockableResourceProperty>> lockedResources,
+            @NonNull Map<String, String> resourceLabels,
+            @NonNull Map<String, Integer> resourceExecutors) {
         if (variable == null || variable.isEmpty()) {
             return null;
         }
@@ -648,6 +695,13 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
             variables.put(lockEnvName + "_LABELS", labels);
             if (index == 0) {
                 variables.put(variable + "_LABELS", labels);
+            }
+            Integer executors = resourceExecutors.get(lockResourceEntry.getKey());
+            if (executors != null) {
+                variables.put(lockEnvName + "_EXECUTORS", String.valueOf(executors));
+                if (index == 0) {
+                    variables.put(variable + "_EXECUTORS", String.valueOf(executors));
+                }
             }
             ++index;
         }

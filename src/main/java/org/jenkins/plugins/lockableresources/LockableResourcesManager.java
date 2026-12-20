@@ -1647,6 +1647,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
         synchronized (syncResources) {
             // The build is gone: drop all of its holder entries, and free only what nobody else holds.
             boolean changed = false;
+            boolean executorsFreed = false;
             for (LockableResource r : this.fromNames(resourcesInUse)) {
                 if (r.isShareHolderBuild(buildId)) {
                     r.removeShareHoldersOfBuild(buildId);
@@ -1655,6 +1656,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                         LOGGER.fine("Build " + buildId + " left " + r.getName() + ", still held by "
                                 + r.getShareHolderBuilds());
                         action.removeUsedResources(Collections.singletonList(r.getName()));
+                        executorsFreed |= r.getExecutors() > 1;
                         continue;
                     }
                 }
@@ -1664,6 +1666,11 @@ public class LockableResourcesManager extends GlobalConfiguration {
             if (!toFree.isEmpty()) {
                 freeAndProceed(toFree, build);
             } else if (changed) {
+                if (executorsFreed) {
+                    while (proceedNextContext()) {
+                        // process as many contexts as possible
+                    }
+                }
                 save();
             }
         }
@@ -1712,6 +1719,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
         List<LockableResource> toFree = new ArrayList<>();
         synchronized (syncResources) {
             boolean changed = false;
+            boolean executorsFreed = false;
             for (LockableResource r : this.fromNames(new ArrayList<>(new LinkedHashSet<>(resourceNames)))) {
                 if (!r.removeShareHolder(shareHolderEntry)) {
                     LOGGER.fine("Resource " + r.getName() + " has no holder entry " + shareHolderEntry
@@ -1724,9 +1732,18 @@ public class LockableResourcesManager extends GlobalConfiguration {
                     continue;
                 }
                 left.add(r.getName());
+                if (r.getExecutors() > 1) {
+                    executorsFreed = true;
+                }
                 if (!r.isShareHolderBuild(buildId)) {
                     LockedResourcesBuildAction.findAndInitAction(build)
                             .removeUsedResources(Collections.singletonList(r.getName()));
+                }
+            }
+            if (executorsFreed) {
+                // executors were given back while others keep the resource: waiting requests may take them
+                while (proceedNextContext()) {
+                    // process as many contexts as possible
                 }
             }
             if (!toFree.isEmpty() && delaySeconds > 0) {
@@ -1874,6 +1891,18 @@ public class LockableResourcesManager extends GlobalConfiguration {
             if (acquired == null) {
                 // defensive; getNextQueuedContextEntry() just checked it
                 LOGGER.warning("Can not acquire shared resources: " + nextContext.candidates);
+                return false;
+            }
+            startQueuedContext(nextContext, acquired, entry);
+            admitJoinableContexts();
+            return true;
+        }
+        if (entry != null && isExecutorRequest(nextContext.getResources())) {
+            List<LockableResource> acquired = acquireExecutorsNow(
+                    nextContext.getResources(), build, entry, nextContext.getReason(), nextContext.getLogger());
+            if (acquired == null) {
+                // defensive; getNextQueuedContextEntry() just checked it
+                LOGGER.warning("Can not acquire executors: " + nextContext.candidates);
                 return false;
             }
             startQueuedContext(nextContext, acquired, entry);
@@ -2091,6 +2120,14 @@ public class LockableResourcesManager extends GlobalConfiguration {
             }
             entry.candidates = names;
             LOGGER.fine("take this (shared): " + entry);
+            return entry;
+        }
+        if (isExecutorRequest(entry.getResources())) {
+            if (entry.getBuild() == null || planExecutors(entry.getResources()) == null) {
+                return null;
+            }
+            entry.candidates = getRequiredNames(entry.getResources());
+            LOGGER.fine("take this (executors): " + entry);
             return entry;
         }
         LinkedHashMap<LockableResource, LockMode> candidatesWithAccess =
@@ -2486,6 +2523,223 @@ public class LockableResourcesManager extends GlobalConfiguration {
                     admitted = true;
                 }
             }
+        }
+    }
+
+    // ---------------------------------------------------------------------------
+    // Executor requests (a named resource with more than one executor)
+
+    /** What an executor request needs: resources it starts a hold of, and holds it joins. */
+    private static final class ExecutorPlan {
+        /** Resources to start a hold of, with the executors to take; 0 takes the whole resource. */
+        final LinkedHashMap<LockableResource, Integer> toStart = new LinkedHashMap<>();
+        /** Executor holds to join, with the executors to take. */
+        final LinkedHashMap<LockableResource, Integer> toJoin = new LinkedHashMap<>();
+        /** Names of missing resources to create (see {@link #createMissingResources}) when the request is granted. */
+        final List<String> toCreate = new ArrayList<>();
+        /** Names of all resources, in request order. */
+        final List<String> names = new ArrayList<>();
+    }
+
+    /**
+     * Whether a lock request takes executors: all its requirements name resources (no label,
+     * candidates or group only selection) with {@link LockMode#WRITE} access, and at least one of them
+     * has more than one executor. A request with any {@link LockMode#READ} requirement takes whole
+     * resources, as a read lock does without executors. Must be called under {@link #syncResources}.
+     */
+    @Restricted(NoExternalUse.class)
+    public boolean isExecutorRequest(@CheckForNull List<LockableResourcesStruct> structs) {
+        if (structs == null || structs.isEmpty()) {
+            return false;
+        }
+        boolean takesExecutors = false;
+        for (LockableResourcesStruct struct : structs) {
+            if (struct.getAccess() != LockMode.WRITE
+                    || Util.fixEmpty(struct.label) != null
+                    || struct.getCandidates() != null
+                    || struct.isGroupOnly()
+                    || struct.required == null
+                    || struct.required.isEmpty()) {
+                return false;
+            }
+            for (LockableResource required : struct.required) {
+                LockableResource r = fromName(required.getName());
+                if (r != null && r.getExecutors() > 1) {
+                    takesExecutors = true;
+                }
+            }
+        }
+        return takesExecutors;
+    }
+
+    /**
+     * Executors a request takes from each named resource, in request order: its quantity, or one
+     * without a quantity. A resource named twice takes both counts.
+     */
+    @NonNull
+    private static LinkedHashMap<String, Integer> requestedExecutors(@NonNull List<LockableResourcesStruct> structs) {
+        LinkedHashMap<String, Integer> requested = new LinkedHashMap<>();
+        for (LockableResourcesStruct struct : structs) {
+            int count = Math.max(1, parseQuantity(struct));
+            for (LockableResource required : struct.required) {
+                requested.merge(required.getName(), count, Integer::sum);
+            }
+        }
+        return requested;
+    }
+
+    /**
+     * Works out how an executor request could be granted now. A resource with more than one executor
+     * gives the requested executors when it is free, or when it is held only by executor holds and has
+     * enough executors left. Any other resource must be free and is taken as a whole. Returns {@code
+     * null} when the request has to wait. Read-only. Must be called under {@link #syncResources}.
+     */
+    @CheckForNull
+    private ExecutorPlan planExecutors(@NonNull List<LockableResourcesStruct> structs) {
+        ExecutorPlan plan = new ExecutorPlan();
+        for (Map.Entry<String, Integer> request : requestedExecutors(structs).entrySet()) {
+            String name = request.getKey();
+            int count = request.getValue();
+            LockableResource r = fromName(name);
+            if (r == null) {
+                String trimmed = Util.fixEmptyAndTrim(name);
+                if (!allowEphemeralResources || trimmed == null) {
+                    return null; // does not exist and cannot be created
+                }
+                plan.toCreate.add(trimmed);
+                plan.names.add(trimmed);
+                continue;
+            }
+            int executors = r.getExecutors();
+            if (executors > 1 && count > executors) {
+                return null; // more than the resource has: waits until its executor count is raised
+            }
+            if (r.isFree()) {
+                if (r.isDisabled()) {
+                    return null; // no new holder for a disabled resource
+                }
+                plan.toStart.put(r, executors > 1 ? count : 0);
+            } else if (executors > 1
+                    && !r.isDisabled()
+                    && isSharedLocalHold(r)
+                    && r.isHeldByExecutors()
+                    && !r.isReleaseDelayed()
+                    && r.getExecutorsInUse() + count <= executors) {
+                plan.toJoin.put(r, count);
+            } else {
+                return null;
+            }
+            plan.names.add(r.getName());
+        }
+        return plan;
+    }
+
+    /**
+     * Acquires the executors of one lock block if the request can be granted now. Returns the resources
+     * in request order, or {@code null} when the block has to wait; why is then written to {@code
+     * logger}. Never queues.
+     */
+    @CheckForNull
+    @Restricted(NoExternalUse.class)
+    public List<LockableResource> acquireExecutors(
+            @NonNull List<LockableResourcesStruct> structs,
+            @NonNull Run<?, ?> build,
+            @NonNull String shareHolderEntry,
+            @CheckForNull String reason,
+            @CheckForNull PrintStream logger) {
+        synchronized (syncResources) {
+            List<LockableResource> acquired = acquireExecutorsNow(structs, build, shareHolderEntry, reason, logger);
+            if (acquired == null) {
+                explainExecutorWait(structs, logger);
+            }
+            return acquired;
+        }
+    }
+
+    @CheckForNull
+    private List<LockableResource> acquireExecutorsNow(
+            @NonNull List<LockableResourcesStruct> structs,
+            @NonNull Run<?, ?> build,
+            @NonNull String shareHolderEntry,
+            @CheckForNull String reason,
+            @CheckForNull PrintStream logger) {
+        ExecutorPlan plan = planExecutors(structs);
+        if (plan == null) {
+            return null;
+        }
+        boolean keepResource = structs.stream().anyMatch(LockableResourcesStruct::isKeepResource);
+        for (LockableResource created : createMissingResources(plan.toCreate, keepResource)) {
+            plan.toStart.put(created, 0);
+        }
+        String buildId = build.getExternalizableId();
+        for (Map.Entry<LockableResource, Integer> start : plan.toStart.entrySet()) {
+            LockableResource r = start.getKey();
+            r.unqueue();
+            if (start.getValue() > 0) {
+                r.startExecutorHold(build, shareHolderEntry, start.getValue());
+            } else {
+                r.startShare(build, null, shareHolderEntry);
+            }
+            if (reason != null && !reason.isEmpty()) {
+                r.setLockReason(reason);
+            }
+            audit("LOCAL", "ACQUIRED", r.getName(), buildId);
+        }
+        for (Map.Entry<LockableResource, Integer> join : plan.toJoin.entrySet()) {
+            join.getKey().addExecutorHold(shareHolderEntry, join.getValue());
+            audit("LOCAL", "ACQUIRED", join.getKey().getName(), buildId);
+        }
+        List<LockableResource> all = new ArrayList<>();
+        for (String name : plan.names) {
+            LockableResource r = fromName(name);
+            if (r != null) {
+                all.add(r);
+            }
+        }
+        LockedResourcesBuildAction action = LockedResourcesBuildAction.findAndInitAction(build);
+        List<String> inUse = action.getReadOnlyResourcesInUse();
+        List<String> toAdd = new ArrayList<>();
+        for (LockableResource r : all) {
+            if (!inUse.contains(r.getName())) {
+                toAdd.add(r.getName());
+            }
+        }
+        action.addUsedResources(toAdd);
+        for (Map.Entry<LockableResource, Integer> taken : plan.toJoin.entrySet()) {
+            printLogs(
+                    "Taking " + taken.getValue() + " of the " + taken.getKey().getExecutors() + " executors of ["
+                            + taken.getKey().getName() + "], " + taken.getKey().getExecutorsInUse() + " now in use",
+                    logger,
+                    Level.FINE);
+        }
+        save();
+        return all;
+    }
+
+    /** Writes which resource with executors keeps an executor request waiting, and why. */
+    private void explainExecutorWait(@NonNull List<LockableResourcesStruct> structs, @CheckForNull PrintStream logger) {
+        for (Map.Entry<String, Integer> request : requestedExecutors(structs).entrySet()) {
+            LockableResource r = fromName(request.getKey());
+            if (r == null || r.getExecutors() <= 1) {
+                continue;
+            }
+            int count = request.getValue();
+            String why;
+            if (count > r.getExecutors()) {
+                why = "it has only " + r.getExecutors() + " executors";
+            } else if (r.isFree()) {
+                continue;
+            } else if (r.isHeldByExecutors() && !r.isReleaseDelayed() && !r.isDisabled()) {
+                why = (r.getExecutors() - r.getExecutorsInUse()) + " of its " + r.getExecutors()
+                        + " executors are free";
+            } else {
+                why = "it is held as a whole";
+            }
+            printLogs(
+                    "[" + r.getName() + "] cannot give " + count + " executor(s) now: " + why
+                            + ". Waiting for executors to be released.",
+                    logger,
+                    Level.FINE);
         }
     }
 

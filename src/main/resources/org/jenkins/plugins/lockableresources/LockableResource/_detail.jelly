@@ -130,7 +130,12 @@
         <dd>${it.group}</dd>
 
         <dt>${%field.executors}</dt>
-        <dd>${it.executors}</dd>
+        <dd>
+          <j:choose>
+            <j:when test="${it.executors gt 1 and it.locked}">${%executorsInUse(it.executorsInUse, it.executors)}</j:when>
+            <j:otherwise>${it.executors}</j:otherwise>
+          </j:choose>
+        </dd>
 
         <dt>${%field.description}</dt>
         <dd>
