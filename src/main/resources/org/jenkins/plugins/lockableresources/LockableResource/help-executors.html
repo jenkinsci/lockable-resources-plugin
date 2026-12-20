@@ -1,8 +1,12 @@
 <div>
   The number of executors of this resource, like the executors of a node. The
-  default is 1.
+  default is <code>1</code>, which keeps the resource working as before: one
+  holder at a time.
   <p>
-  Locking does not use this count yet: a lock still takes the whole resource.
-  Sharing a resource between lock blocks by its executors comes in a follow up
-  change.
+  With more executors, <code>lock(resource: 'name', quantity: 3)</code> takes 3
+  of them, and <code>lock('name')</code> takes one. Other lock blocks can take
+  the executors that are left. The resource is shown as locked while any of its
+  executors is in use, with how many are used. Freestyle builds, label requests,
+  read locks (<code>access: 'READ'</code>) and remote clients still take the whole
+  resource. An ephemeral resource always has one executor.
 </div>
