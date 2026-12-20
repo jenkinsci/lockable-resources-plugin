@@ -81,6 +81,7 @@
                   data-resource-editor-queue-table-column-requested-at="${%resource.editor.queue.table.column.requestedAt}"
                   data-resource-editor-queue-table-column-priority="${%resource.editor.queue.table.column.priority}"
                   data-resource-editor-queue-table-column-queue-id="${%resource.editor.queue.table.column.queueId}"
+                  data-resource-editor-queue-request-row="${%resource.editor.queue.request.row}"
                   data-reserve-title="${%reserve.dialog.title}"
                   data-reserve-message="${%reserve.dialog.message}"
                   data-steal-title="${%steal.dialog.title}"

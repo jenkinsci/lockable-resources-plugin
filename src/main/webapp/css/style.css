@@ -157,6 +157,38 @@ span.lr-static-label {
   padding: 0.75rem 0;
 }
 
+/* Queue rows of one lock request share a marker color, on the first visible cell and on the request id */
+tr.lr-queue-request--c0 { --lr-request-color: var(--blue, #1a73e8); }
+tr.lr-queue-request--c1 { --lr-request-color: var(--green, #138a36); }
+tr.lr-queue-request--c2 { --lr-request-color: var(--orange, #e8710a); }
+tr.lr-queue-request--c3 { --lr-request-color: var(--purple, #8e44ad); }
+tr.lr-queue-request--c4 { --lr-request-color: var(--pink, #d81b60); }
+tr.lr-queue-request--c5 { --lr-request-color: var(--cyan, #0097a7); }
+tr.lr-queue-request--c6 { --lr-request-color: var(--brown, #8d6e63); }
+tr.lr-queue-request--c7 { --lr-request-color: var(--indigo, #3f51b5); }
+
+/* The bar goes on the first visible cell, so it stays when columns are hidden */
+tr.lr-queue-request > td:not(.lr-col-hidden) {
+  box-shadow: inset 0.25rem 0 0 var(--lr-request-color);
+}
+
+tr.lr-queue-request > td:not(.lr-col-hidden) ~ td {
+  box-shadow: none;
+}
+
+.lr-queue-request-id {
+  border-left: 0.25rem solid var(--lr-request-color);
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--lr-request-color) 14%, transparent);
+  padding: 0 0.35rem;
+}
+
+.lr-queue-request-row {
+  color: var(--text-color-secondary, #666);
+  font-size: var(--font-size-xs, 0.75rem);
+  white-space: nowrap;
+}
+
 /* Action buttons in table rows — icon-only, compact */
 .jenkins-table .jenkins-table__cell__button-wrapper {
     display: flex;

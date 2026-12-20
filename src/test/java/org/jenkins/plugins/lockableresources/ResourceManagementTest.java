@@ -26,6 +26,10 @@ import org.htmlunit.html.HtmlPage;
 import org.htmlunit.util.NameValuePair;
 import org.jenkins.plugins.lockableresources.actions.LockableResourcesRootAction;
 import org.jenkins.plugins.lockableresources.queue.LockableResourcesStruct;
+import org.jenkins.plugins.lockableresources.remote.RemoteLockManager;
+import org.jenkins.plugins.lockableresources.remote.RemoteLockRecord;
+import org.jenkins.plugins.lockableresources.remote.RemoteLockRequest;
+import org.jenkins.plugins.lockableresources.remote.RemoteLockState;
 import org.jenkins.plugins.lockableresources.util.Constants;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
@@ -695,6 +699,110 @@ class ResourceManagementTest {
 
         SemaphoreStep.success("hold/1", null);
         j.assertBuildStatusSuccess(j.waitForCompletion(waiterRun));
+    }
+
+    private WorkflowRun queueLock(JenkinsRule j, String jobName, String script) throws Exception {
+        WorkflowJob job = j.jenkins.createProject(WorkflowJob.class, jobName);
+        job.setDefinition(new CpsFlowDefinition(script, true));
+        WorkflowRun run = job.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("is not free, waiting for execution ...", run);
+        return run;
+    }
+
+    @Test
+    void queuePageGroupsTheRowsOfOneLockRequest(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        lrm.setRemoteApiEnabled(true);
+        lrm.setExposeLabel("remote-ok");
+        List<LockableResource> held = new ArrayList<>();
+        for (String name : List.of("group-a", "group-b", "group-c")) {
+            lrm.createResourceWithLabel(name, "remote-ok");
+            held.add(lrm.fromName(name));
+        }
+        lrm.reserve(held, "queue-admin");
+
+        WorkflowRun two =
+                queueLock(j, "two-rows", "lock(resource: 'group-a', extra: [[resource: 'group-b']]) { echo 'two' }");
+        WorkflowRun one = queueLock(j, "one-row", "lock('group-c') { echo 'one' }");
+        WorkflowRun three = queueLock(
+                j,
+                "three-rows",
+                "lock(resource: 'group-a', extra: [[resource: 'group-b'], [resource: 'group-c']]) { echo 'three' }");
+        RemoteLockRecord remote = RemoteLockManager.get()
+                .enqueue(
+                        new RemoteLockRequest(
+                                "group-a", null, 0, null, false, "SEQUENTIAL", false, null, 0, 0, "MINUTES", null),
+                        "remote-client");
+        assertThat(remote.getErrorCode(), nullValue());
+        assertThat(remote.getState(), is(RemoteLockState.QUEUED));
+        String remoteId = remote.getLockId();
+        try {
+            JenkinsRule.WebClient wc = loginAsAdmin(j);
+            JSONArray items = getQueuePage(j, wc, "").getJSONArray("items");
+            assertThat(items.size(), is(7));
+
+            // rows 1 and 2 are the two-resource request, row 3 a single resource, rows 4 to 6 the
+            // three-resource request, and row 7 the remote request, which is always one row
+            int[] rows = {2, 2, 1, 3, 3, 3, 1};
+            int[] rowNumbers = {1, 2, 1, 1, 2, 3, 1};
+            for (int i = 0; i < rows.length; i++) {
+                JSONObject item = items.getJSONObject(i);
+                assertThat("rows of request at " + i, item.getInt("requestRows"), is(rows[i]));
+                assertThat("row number at " + i, item.getInt("requestRow"), is(rowNumbers[i]));
+                assertThat("color only for split requests at " + i, item.has("requestColor"), is(rows[i] > 1));
+            }
+            assertThat(items.getJSONObject(6).getString("id"), is(remoteId));
+            assertThat(
+                    items.getJSONObject(0).getString("id"),
+                    is(items.getJSONObject(1).getString("id")));
+            assertThat(
+                    items.getJSONObject(3).getString("id"),
+                    is(items.getJSONObject(5).getString("id")));
+            int twoColor = items.getJSONObject(0).getInt("requestColor");
+            int threeColor = items.getJSONObject(3).getInt("requestColor");
+            assertThat(items.getJSONObject(1).getInt("requestColor"), is(twoColor));
+            assertThat(items.getJSONObject(5).getInt("requestColor"), is(threeColor));
+            assertThat("neighbouring split requests get different colors", threeColor, not(is(twoColor)));
+
+            // a filter hides rows but keeps their place in the request
+            JSONArray filtered = getQueuePage(j, wc, "filter=group-c").getJSONArray("items");
+            assertThat(filtered.size(), is(2));
+            assertThat(filtered.getJSONObject(1).getInt("requestRows"), is(3));
+            assertThat(filtered.getJSONObject(1).getInt("requestRow"), is(3));
+            assertThat(filtered.getJSONObject(1).getInt("requestColor"), is(threeColor));
+
+            // the resource page lists only the rows for its resource, so it keeps the counts without a color
+            JSONArray resourcePage = getQueuePage(j, wc, "resource=group-b").getJSONArray("items");
+            assertThat(resourcePage.size(), is(2));
+            assertThat(resourcePage.getJSONObject(0).getInt("requestRows"), is(2));
+            assertThat(resourcePage.getJSONObject(1).getInt("requestRow"), is(2));
+            assertThat(resourcePage.getJSONObject(0).has("requestColor"), is(false));
+            assertThat(resourcePage.getJSONObject(1).has("requestColor"), is(false));
+
+            HtmlPage page = wc.goTo("lockable-resources");
+            page.executeJavaScript("document.querySelector('[data-lr-tab=queue]').click()");
+            wc.waitForBackgroundJavaScript(5000);
+            assertThat(
+                    page.querySelectorAll("#lr-queue-tbody tr.lr-queue-request").size(), is(5));
+            assertThat(
+                    page.querySelectorAll("#lr-queue-tbody tr.lr-queue-request--c" + twoColor)
+                            .size(),
+                    is(2));
+            DomElement rowOf = page.querySelector("#lr-queue-tbody tr:nth-child(5) .lr-queue-request-row");
+            assertThat(rowOf, not(nullValue()));
+            assertThat(rowOf.getAttribute("title"), is("Row 2 of 3 of this lock request"));
+            assertThat(rowOf.querySelector("[aria-hidden=true]").getTextContent(), is("2/3"));
+            assertThat(
+                    rowOf.querySelector(".jenkins-visually-hidden").getTextContent(),
+                    is("Row 2 of 3 of this lock request"));
+            assertThat(page.querySelector("#lr-queue-tbody tr:nth-child(3) .lr-queue-request-row"), nullValue());
+        } finally {
+            RemoteLockManager.get().release(remoteId);
+            lrm.unreserve(held);
+            j.assertBuildStatusSuccess(j.waitForCompletion(two));
+            j.assertBuildStatusSuccess(j.waitForCompletion(one));
+            j.assertBuildStatusSuccess(j.waitForCompletion(three));
+        }
     }
 
     @Test

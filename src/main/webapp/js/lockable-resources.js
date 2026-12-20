@@ -1520,7 +1520,12 @@ function initColumnVisibility(config) {
   function renderRow(item) {
     var requestText = item.requestText || "";
     var requestedByText = item.requestedBy || "";
-    var html = "<tr data-queue-type=\"" + escapeHtml(item.type) + "\" data-queue-request=\"" + escapeHtml(requestText) + "\" data-queue-requested-by=\"" + escapeHtml(requestedByText) + "\" data-queue-id=\"" + escapeHtml(item.id) + "\" data-queue-priority=\"" + item.priority + "\">";
+    // A request waiting for several resources has one row per resource; those rows share a marker color.
+    var grouped = item.requestRows > 1;
+    // No color on the resource page, which lists only the rows for its own resource.
+    var colored = grouped && item.requestColor !== undefined;
+    var groupClass = colored ? " class=\"lr-queue-request lr-queue-request--c" + Number(item.requestColor) + "\"" : "";
+    var html = "<tr" + groupClass + " data-queue-type=\"" + escapeHtml(item.type) + "\" data-queue-request=\"" + escapeHtml(requestText) + "\" data-queue-requested-by=\"" + escapeHtml(requestedByText) + "\" data-queue-id=\"" + escapeHtml(item.id) + "\" data-queue-priority=\"" + item.priority + "\">";
 
     // Position
     html += "<td>" + item.index + "</td>";
@@ -1589,7 +1594,15 @@ function initColumnVisibility(config) {
     html += "<td>" + item.priority + "</td>";
 
     // ID
-    html += "<td>" + escapeHtml(item.id) + "</td>";
+    if (grouped) {
+      var rowOf = i18n("resource-editor-queue-request-row", item.requestRow, item.requestRows);
+      html += "<td>" + (colored ? "<span class=\"lr-queue-request-id\">" + escapeHtml(item.id) + "</span>" : escapeHtml(item.id))
+        + " <span class=\"lr-queue-request-row\" title=\"" + escapeHtml(rowOf) + "\">"
+        + "<span aria-hidden=\"true\">" + item.requestRow + "/" + item.requestRows + "</span>"
+        + "<span class=\"jenkins-visually-hidden\">" + escapeHtml(rowOf) + "</span></span></td>";
+    } else {
+      html += "<td>" + escapeHtml(item.id) + "</td>";
+    }
 
     html += "</tr>";
     return html;
