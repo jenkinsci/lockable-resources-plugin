@@ -1504,6 +1504,13 @@ public class LockableResourcesRootAction implements RootAction {
         for (int i = 0; i < allItems.size(); i++) {
             queuePositions.put(allItems.get(i), i + 1);
         }
+        // Grouped over the whole queue, so a filtered or paged row still tells how many rows its request has.
+        final List<RequestGroup> groupList =
+                groupRequests(allItems.stream().map(Queue.QueueStruct::getId).collect(Collectors.toList()));
+        final Map<Queue.QueueStruct, RequestGroup> requestGroups = new IdentityHashMap<>();
+        for (int i = 0; i < allItems.size(); i++) {
+            requestGroups.put(allItems.get(i), groupList.get(i));
+        }
 
         if (resourceFilter != null) {
             allItems = allItems.stream()
@@ -1593,6 +1600,14 @@ public class LockableResourcesRootAction implements RootAction {
             net.sf.json.JSONObject obj = new net.sf.json.JSONObject();
             obj.put("index", queuePositions.get(item));
             obj.put("id", item.getId());
+            RequestGroup group = requestGroups.get(item);
+            obj.put("requestRows", group.rows);
+            obj.put("requestRow", group.row);
+            // The resource page lists only the rows for its own resource, so the other rows of a request are
+            // never next to it there. It keeps the row count but gets no color.
+            if (group.rows > 1 && resourceFilter == null) {
+                obj.put("requestColor", group.color);
+            }
             obj.put("priority", item.getPriority());
             obj.put("queuedAt", item.getQueuedAt());
             obj.put("requestText", getQueueItemRequestText(item));
@@ -1654,6 +1669,67 @@ public class LockableResourcesRootAction implements RootAction {
 
         rsp.setContentType("application/json;charset=UTF-8");
         rsp.getWriter().write(result.toString());
+    }
+
+    /** Number of marker colors the Queue tab uses for lock requests that span several rows. */
+    static final int REQUEST_COLORS = 8;
+
+    /** Where a Queue tab row sits in its lock request. */
+    @Restricted(NoExternalUse.class)
+    static final class RequestGroup {
+        /** Rows the request has in the whole queue. */
+        final int rows;
+        /** 1 based number of this row within its request. */
+        final int row;
+        /** Marker color, below {@code REQUEST_COLORS}. Only meaningful when the request has more than one row. */
+        final int color;
+
+        RequestGroup(int rows, int row, int color) {
+            this.rows = rows;
+            this.row = row;
+            this.color = color;
+        }
+    }
+
+    /**
+     * Groups the Queue tab rows by lock request, given the request id of each row in queue order. A request that
+     * waits for several resources shows one row per resource, and all of them carry the request's id. Every row
+     * has an id: local entries get one when they are first read, and remote entries use their lock id.
+     *
+     * <p>The color is based on the request id. When the split request just before it in the queue has the same
+     * color, the next color is used instead, so two split requests are never next to each other in the same color
+     * in queue order. Because of that step a request can change color when a request ahead of it leaves the queue,
+     * and filters or a sorted column can still put two requests of the same color next to each other.
+     */
+    @Restricted(NoExternalUse.class)
+    static List<RequestGroup> groupRequests(final List<String> ids) {
+        final Map<String, Integer> rowsPerRequest = new HashMap<>();
+        for (String id : ids) {
+            rowsPerRequest.merge(id, 1, Integer::sum);
+        }
+        final List<RequestGroup> groups = new ArrayList<>(ids.size());
+        final Map<String, Integer> seenRows = new HashMap<>();
+        final Map<String, Integer> colors = new HashMap<>();
+        int previousColor = -1;
+        for (String id : ids) {
+            final int total = rowsPerRequest.get(id);
+            if (total < 2) {
+                groups.add(new RequestGroup(1, 1, 0));
+                continue;
+            }
+            final int row = seenRows.merge(id, 1, Integer::sum);
+            Integer color = colors.get(id);
+            if (color == null) {
+                color = Math.floorMod(id.hashCode(), REQUEST_COLORS);
+                if (color == previousColor) {
+                    color = (color + 1) % REQUEST_COLORS;
+                }
+                colors.put(id, color);
+                previousColor = color;
+            }
+            groups.add(new RequestGroup(total, row, color));
+        }
+        return groups;
     }
 
     private String getQueueItemType(final Queue.QueueStruct item) {
