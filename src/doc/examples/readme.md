@@ -8,6 +8,7 @@ If you have a question, please open a [GitHub issue](https://github.com/jenkinsc
 - [Avoiding executor starvation](avoiding-executor-starvation.md)
 - [Node depended resources](lock-nodes.md)
 - [Lock specific stages](lock-specific-stages.md)
+- [Lock a stage only when a condition is true](lock-a-stage-only-when-a-condition-is-true.md)
 - [Locking multiple stages in declarative pipeline](locking-multiple-stages-in-declarative-pipeline.md)
 - [Locking a random free resource](locking-random-free-resource.md)
 - [Lock from a list of candidates in a given order](lock-from-a-list-of-candidates.md)
