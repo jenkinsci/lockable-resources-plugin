@@ -771,12 +771,19 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
             long delay = cancelled ? this.onCancelDelay : this.onReleaseDelay;
             LockableResourcesManager lrm = LockableResourcesManager.get();
             List<String> names = this.resourceNames != null ? this.resourceNames : Collections.emptyList();
+            List<String> releasedEarly = new ArrayList<>();
             long releaseAt = 0;
             if (this.shareHolderEntry != null) {
                 // "left" while other blocks still hold the resource, "released" (or "release delayed") by
                 // the last holder: the release delay only starts once the last holder block has left
                 List<String> left = lrm.unlockShareHolder(this.resourceNames, build, this.shareHolderEntry, delay);
+                LockedResourcesBuildAction buildAction = LockedResourcesBuildAction.findAndInitAction(build);
                 for (String name : names) {
+                    if (buildAction.takeReleasedEarly(this.shareHolderEntry, name)) {
+                        // the unlock step released it and wrote its log entry already
+                        releasedEarly.add(name);
+                        continue;
+                    }
                     String action = "released";
                     if (left.contains(name)) {
                         action = "left";
@@ -811,8 +818,11 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                 message =
                         "Lock released on resource [" + this.resourceDescription + "] at " + format.format(new Date());
             }
-            if (this.resourceNames != null && !this.resourceNames.isEmpty()) {
-                message += ", resources: " + formatResourceNames(this.resourceNames);
+            // leave out the resources that the unlock step released before the block ended
+            List<String> releasedNow = new ArrayList<>(names);
+            releasedNow.removeAll(releasedEarly);
+            if (!releasedNow.isEmpty()) {
+                message += ", resources: " + formatResourceNames(releasedNow);
             }
             LockableResourcesManager.printLogs(
                     message, Level.FINE, LOGGER, context.get(TaskListener.class).getLogger());

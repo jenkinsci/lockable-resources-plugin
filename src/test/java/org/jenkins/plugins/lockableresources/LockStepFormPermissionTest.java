@@ -65,6 +65,9 @@ class LockStepFormPermissionTest {
             assertEquals(FormValidation.Kind.OK, rd.doCheckLabel("unknown-label", null, job).kind);
             assertEquals(FormValidation.Kind.OK, rd.doCheckResource("resource1", null, job).kind);
             assertTrue(rd.doAutoCompleteResource("res", job).getValues().isEmpty());
+
+            UnlockStep.DescriptorImpl ud = j.jenkins.getDescriptorByType(UnlockStep.DescriptorImpl.class);
+            assertTrue(ud.doAutoCompleteResource("res", job).getValues().isEmpty());
         }
     }
 
@@ -81,6 +84,9 @@ class LockStepFormPermissionTest {
             assertEquals(List.of("SECONDS", "MINUTES", "HOURS"), values(d.doFillTimeoutUnitItems(job)));
             assertEquals(
                     List.of("resource1"), d.doAutoCompleteResource("res", job).getValues());
+            UnlockStep.DescriptorImpl ud = j.jenkins.getDescriptorByType(UnlockStep.DescriptorImpl.class);
+            assertEquals(
+                    List.of("resource1"), ud.doAutoCompleteResource("res", job).getValues());
         }
 
         assertEquals(List.of("label1"), d.doAutoCompleteLabel("lab", job).getValues());

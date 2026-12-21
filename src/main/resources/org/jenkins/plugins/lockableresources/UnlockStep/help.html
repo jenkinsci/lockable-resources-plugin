@@ -1,0 +1,26 @@
+<div>
+  <p>
+    Releases a resource before the <code>lock</code> block that took it ends. The other resources of that
+    block stay locked, and the next build waiting for the resource gets it.
+  </p>
+  <p>
+    Call it inside the <code>lock</code> block, without a body:
+  </p>
+  <pre>
+lock(resource: 'main-app', extra: [[resource: 'health-check']]) {
+  unlock(resource: 'health-check')
+  build job: 'health-check'
+}</pre>
+  <p>
+    A resource is released only when the <code>lock</code> blocks around the step are the only ones
+    holding it. A resource held by a <code>lock</code> block in another parallel branch, by another build,
+    or still waiting for its release delay is left alone, and a message is written to the build log. When
+    the <code>lock</code> block ends it does not release the resource again, so a build that took it in
+    the meantime keeps it.
+  </p>
+  <p>
+    The release is immediate: <code>onReleaseDelay</code> does not apply to it. The <code>variable</code>
+    environment variables of the <code>lock</code> block still list a released resource. Ephemeral
+    resources are removed when they are unlocked. Remote locks are not supported.
+  </p>
+</div>

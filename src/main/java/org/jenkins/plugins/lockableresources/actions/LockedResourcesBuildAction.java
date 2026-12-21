@@ -31,6 +31,14 @@ public class LockedResourcesBuildAction implements Action {
     @GuardedBy("resourcesInUse")
     private List<String> resourcesInUse;
 
+    /**
+     * Resources that the {@code unlock} step released before their lock block ended, one entry per lock
+     * block and resource ({@code <holder entry>|<resource name>}). The block end takes its entries out, so
+     * it does not log a second release for them. {@code null} in builds saved by older versions.
+     */
+    @GuardedBy("this")
+    private List<String> releasedEarly;
+
     public LockedResourcesBuildAction() {
         this.logs = new ArrayList<>();
         this.resourcesInUse = new ArrayList<>();
@@ -189,7 +197,32 @@ public class LockedResourcesBuildAction implements Action {
                     this.resourcesInUse.addAll(other.resourcesInUse);
                 }
             }
+            if (other.releasedEarly != null && !other.releasedEarly.isEmpty()) {
+                this.releasedEarly = new ArrayList<>(other.releasedEarly);
+            }
         }
+    }
+
+    /** Records that the {@code unlock} step released {@code resourceName} of the lock block {@code holderEntry}. */
+    @Restricted(NoExternalUse.class)
+    public synchronized void markReleasedEarly(final String holderEntry, final String resourceName) {
+        if (releasedEarly == null) {
+            releasedEarly = new ArrayList<>();
+        }
+        String key = holderEntry + "|" + resourceName;
+        if (!releasedEarly.contains(key)) {
+            releasedEarly.add(key);
+        }
+    }
+
+    /**
+     * Takes out the mark of {@link #markReleasedEarly}.
+     *
+     * @return {@code true} when the {@code unlock} step released the resource of this lock block
+     */
+    @Restricted(NoExternalUse.class)
+    public synchronized boolean takeReleasedEarly(final String holderEntry, final String resourceName) {
+        return releasedEarly != null && releasedEarly.remove(holderEntry + "|" + resourceName);
     }
 
     private synchronized void ensureListsInitialized() {

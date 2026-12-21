@@ -449,6 +449,37 @@ which expands to the other holder builds. The build's *Lockable resources* page 
 
 More in [Share a lock with downstream builds](src/doc/examples/share-lock-with-downstream-builds.md).
 
+#### Release one resource before the block ends (unlock step)
+
+`unlock(resource: 'name')` releases a resource that this build holds while the `lock` block that
+took it is still running. The other resources of the block stay locked. This is useful when a later
+stage starts another build that needs one of the resources.
+
+```groovy
+lock(resource: 'main-app', extra: [[resource: 'health-check']]) {
+  echo 'Build and deploy while both resources are locked'
+  unlock(resource: 'health-check')
+  build job: 'health-check'   // can lock health-check now; main-app stays locked
+}
+```
+
+The `unlock` step takes no body. It accepts resource names only, in `resource` or in `extra`
+entries such as `extra: [[resource: 'other']]`, the same way as `lock`. It releases a resource only
+when the `lock` blocks around the step are the only ones holding it. A resource held by a `lock`
+block in another parallel branch, by another build (for example through `shareId`), or still waiting
+for its release delay after its block ended is left alone, and a message is written to the build
+log. When the `lock` block ends it does not release the resource again, so a build that took it in
+the meantime keeps it.
+
+Some details:
+
+- The release is immediate. `onReleaseDelay` of the `lock` block does not apply to a resource that
+  `unlock` released.
+- The `variable` environment variables of the `lock` block still list a released resource.
+- Ephemeral resources are removed when they are unlocked, like at the end of a block.
+- Remote locks (`serverId` or `forcedServerId`) are not supported, and the step fails there.
+- The snippet generator only shows `resource`. Write `extra` in the Pipeline code.
+
 #### Keep the resource locked for a while after the block (release delay)
 
 Some resources need a cooldown before the next build may use them, for example a license
