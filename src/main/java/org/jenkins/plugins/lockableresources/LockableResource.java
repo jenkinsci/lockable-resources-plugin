@@ -154,6 +154,9 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
      * How many lock requests may hold this resource at the same time, like the executors of a node.
      * {@code null} stands for the default of one, so the configuration of a resource that keeps the
      * default stays as it was before this field existed.
+     *
+     * <p>For now the count is informational: lock allocation does not use it yet, and a lock still
+     * takes the whole resource.
      */
     private Integer executors;
 
@@ -438,6 +441,9 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
      * Number of executors of this resource: how many lock requests may hold it at the same time. A
      * resource has one executor unless configured otherwise.
      *
+     * <p>For now the count is informational: lock allocation does not use it yet, and a lock still
+     * takes the whole resource.
+     *
      * @since TODO
      */
     @Exported
@@ -447,6 +453,9 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
 
     /**
      * Sets the number of executors of this resource.
+     *
+     * <p>For now the count is informational: lock allocation does not use it yet, and a lock still
+     * takes the whole resource.
      *
      * @param executors at least one
      * @throws IllegalArgumentException when {@code executors} is less than one
