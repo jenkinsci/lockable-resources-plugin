@@ -35,17 +35,17 @@ public class LockableResourcesStruct implements Serializable {
     public String label;
     private String group;
     private boolean groupOnly;
-    private LockMode lockMode;
+    private LockMode access;
 
-    /** Returns the lock mode for this requirement, defaulting to {@link LockMode#EXCLUSIVE}. */
+    /** Returns the access mode for this requirement, defaulting to {@link LockMode#WRITE}. */
     @NonNull
-    public LockMode getLockMode() {
-        return LockMode.defaultIfNull(lockMode);
+    public LockMode getAccess() {
+        return LockMode.defaultIfNull(access);
     }
 
-    /** Sets the lock mode for this requirement. */
-    public void setLockMode(@Nullable LockMode lockMode) {
-        this.lockMode = LockMode.defaultIfNull(lockMode);
+    /** Sets the access mode for this requirement. */
+    public void setAccess(@Nullable LockMode access) {
+        this.access = LockMode.defaultIfNull(access);
     }
 
     /** @since TODO */
@@ -119,7 +119,7 @@ public class LockableResourcesStruct implements Serializable {
         requiredNumber = env.expand(property.getResourceNumber());
         if (requiredNumber != null && requiredNumber.equals("0")) requiredNumber = null;
 
-        lockMode = LockMode.parse(property.getLockMode());
+        access = LockMode.parse(property.getAccess());
     }
 
     /**
@@ -238,8 +238,8 @@ public class LockableResourcesStruct implements Serializable {
         if (!ResourceGroup.DEFAULT_NAME.equals(getGroup())) {
             str += ", Group: " + getGroup();
         }
-        if (getLockMode() == LockMode.SHARED) {
-            str += ", Lock mode: SHARED";
+        if (getAccess() == LockMode.READ) {
+            str += ", Access: READ";
         }
         return str;
     }

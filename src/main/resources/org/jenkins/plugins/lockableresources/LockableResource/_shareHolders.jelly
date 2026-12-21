@@ -34,18 +34,18 @@
         </j:otherwise>
       </j:choose>
     </j:when>
-    <j:when test="${it.sharedLocked}">
+    <j:when test="${it.readLocked}">
       <j:set var="otherHolderCount" value="${it.otherShareHolderBuilds.size()}"/>
       <j:choose>
         <j:when test="${otherHolderCount == 0}">
           <div class="lr-share jenkins-!-color-secondary">
-            ${%sharedLock}
+            ${%readLock}
           </div>
         </j:when>
         <j:otherwise>
           <details class="lr-share">
             <summary class="jenkins-!-color-secondary">
-              ${%sharedLock} ${%withMore(otherHolderCount)}
+              ${%readLock} ${%withMore(otherHolderCount)}
             </summary>
             <j:set var="visibleHolders" value="${it.visibleOtherShareHolderRuns}"/>
             <ul class="lr-share__holders">

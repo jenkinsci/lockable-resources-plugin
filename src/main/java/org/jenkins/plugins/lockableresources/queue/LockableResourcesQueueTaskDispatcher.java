@@ -155,7 +155,7 @@ public class LockableResourcesQueueTaskDispatcher extends QueueTaskDispatcher {
                                 item.getId(),
                                 project.getFullName(),
                                 resources.getGroup(),
-                                resources.getLockMode());
+                                resources.getAccess());
             } catch (IllegalArgumentException e) {
                 return new BecauseResourcesQueueFailed(resources, e);
             }

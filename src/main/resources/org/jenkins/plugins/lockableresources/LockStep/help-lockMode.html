@@ -1,9 +1,0 @@
-<div>
-  <p>
-    Selects whether the resource is acquired in <code>EXCLUSIVE</code> (default) or <code>SHARED</code> mode:
-  </p>
-  <ul>
-    <li><strong>EXCLUSIVE</strong>: Only one build may hold the resource at a time (write lock). Blocks all other exclusive and shared requests until released.</li>
-    <li><strong>SHARED</strong>: Multiple builds may hold the resource concurrently (read lock), while excluding any exclusive lock. If an exclusive lock is waiting in the queue for the resource, new shared requests queue behind it so writers are not starved.</li>
-  </ul>
-</div>

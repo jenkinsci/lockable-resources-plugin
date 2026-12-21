@@ -83,9 +83,10 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
     private String lockTimeoutUnit = "MINUTES";
 
     /**
-     * Mode in which the resource(s) are locked: {@code EXCLUSIVE} (default) or {@code SHARED}.
+     * Access mode in which the resource(s) are locked: {@code WRITE} (default, exclusive) or
+     * {@code READ} (shared).
      */
-    private String lockMode = LockMode.EXCLUSIVE.name();
+    private String access = LockMode.WRITE.name();
 
     @DataBoundConstructor
     public RequiredResourcesProperty(
@@ -152,7 +153,7 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
                                     labelName.substring(LockableResource.GROOVY_LABEL_MARKER.length()), false, null)
                             .configuring(ApprovalContext.create()));
             migrated.setGroup(group);
-            migrated.setLockMode(lockMode);
+            migrated.setAccess(access);
             return migrated;
         }
 
@@ -214,13 +215,13 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
         this.lockTimeoutUnit = lockTimeoutUnit;
     }
 
-    public String getLockMode() {
-        return LockMode.parse(lockMode).name();
+    public String getAccess() {
+        return LockMode.parse(access).name();
     }
 
     @DataBoundSetter
-    public void setLockMode(String lockMode) {
-        this.lockMode = LockMode.parse(lockMode).name();
+    public void setAccess(String access) {
+        this.access = LockMode.parse(access).name();
     }
 
     @Extension
@@ -450,17 +451,17 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
         }
 
         @RequirePOST
-        public ListBoxModel doFillLockModeItems(@AncestorInPath Item item) {
+        public ListBoxModel doFillAccessItems(@AncestorInPath Item item) {
             checkPermission(item);
             ListBoxModel items = new ListBoxModel();
             for (LockMode mode : LockMode.values()) {
-                items.add(mode.name());
+                items.add(mode.getDisplayName(), mode.name());
             }
             return items;
         }
 
         @RequirePOST
-        public FormValidation doCheckLockMode(@QueryParameter String value, @AncestorInPath Item item) {
+        public FormValidation doCheckAccess(@QueryParameter String value, @AncestorInPath Item item) {
             checkPermission(item);
             if (value != null && !value.trim().isEmpty()) {
                 try {

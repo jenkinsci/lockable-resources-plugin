@@ -68,22 +68,22 @@ public class LockStepResource extends AbstractDescribableImpl<LockStepResource> 
     @SuppressFBWarnings(value = "PA_PUBLIC_PRIMITIVE_ATTRIBUTE", justification = "Preserve API compatibility.")
     public String reason = null;
 
-    /** Optional per-resource lock mode ({@code EXCLUSIVE} or {@code SHARED}). Null inherits the main lock step's mode. */
+    /** Optional per-resource access mode ({@code WRITE} or {@code READ}). Null inherits the main lock step's access mode. */
     @CheckForNull
-    private String lockMode = null;
+    private String access = null;
 
-    /** Null inherits the main lock step's lock mode. */
+    /** Null inherits the main lock step's access mode. */
     @CheckForNull
-    public String getLockMode() {
-        return lockMode;
+    public String getAccess() {
+        return access;
     }
 
     @DataBoundSetter
-    public void setLockMode(@Nullable String lockMode) {
-        if (lockMode == null || lockMode.trim().isEmpty()) {
-            this.lockMode = null;
+    public void setAccess(@Nullable String access) {
+        if (access == null || access.trim().isEmpty()) {
+            this.access = null;
         } else {
-            this.lockMode = LockMode.parse(lockMode).name();
+            this.access = LockMode.parse(access).name();
         }
     }
 
@@ -148,8 +148,8 @@ public class LockStepResource extends AbstractDescribableImpl<LockStepResource> 
         if (group != null && !ResourceGroup.DEFAULT_NAME.equals(group)) {
             description += ", Group: " + group;
         }
-        if (lockMode != null && LockMode.parse(lockMode) == LockMode.SHARED) {
-            description += ", Mode: SHARED";
+        if (access != null && LockMode.parse(access) == LockMode.READ) {
+            description += ", Access: READ";
         }
         return description;
     }
@@ -193,8 +193,8 @@ public class LockStepResource extends AbstractDescribableImpl<LockStepResource> 
     }
 
     void validate(boolean allowEmptyOrNullValues, @Nullable String inheritedGroup) {
-        if (lockMode != null) {
-            LockMode.parse(lockMode);
+        if (access != null) {
+            LockMode.parse(access);
         }
         LockableResourcesManager.get().validateGroupExists(group == null ? inheritedGroup : group);
         validate(resource, label, candidates, null, group != null, 0, false, allowEmptyOrNullValues);
@@ -467,20 +467,20 @@ public class LockStepResource extends AbstractDescribableImpl<LockStepResource> 
         }
 
         @RequirePOST
-        public ListBoxModel doFillLockModeItems(@AncestorInPath Item item) {
+        public ListBoxModel doFillAccessItems(@AncestorInPath Item item) {
             ListBoxModel items = new ListBoxModel();
             if (!hasConfigurePermission(item)) {
                 return items;
             }
             items.add("Default (inherit)", "");
             for (LockMode mode : LockMode.values()) {
-                items.add(mode.name());
+                items.add(mode.getDisplayName(), mode.name());
             }
             return items;
         }
 
         @RequirePOST
-        public static FormValidation doCheckLockMode(@QueryParameter String value, @AncestorInPath Item item) {
+        public static FormValidation doCheckAccess(@QueryParameter String value, @AncestorInPath Item item) {
             if (!hasConfigurePermission(item)) {
                 return FormValidation.ok();
             }

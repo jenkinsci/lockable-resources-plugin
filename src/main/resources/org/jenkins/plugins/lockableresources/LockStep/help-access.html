@@ -1,0 +1,9 @@
+<div>
+  <p>
+    Selects the access mode for acquiring the resource: <code>WRITE</code> (default) or <code>READ</code>:
+  </p>
+  <ul>
+    <li><strong>WRITE</strong> (exclusive &mdash; blocks both READ and WRITE locks): Only one build may hold the resource at a time.</li>
+    <li><strong>READ</strong> (shared &mdash; allows other READ locks, blocks WRITE locks): Multiple builds may hold the resource concurrently. If a <code>WRITE</code> lock is waiting in the queue for the resource, new <code>READ</code> requests queue behind it so writers are not starved.</li>
+  </ul>
+</div>

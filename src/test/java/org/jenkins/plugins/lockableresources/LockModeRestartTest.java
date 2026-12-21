@@ -31,21 +31,21 @@ class LockModeRestartTest extends LockStepTestBase {
 
             WorkflowJob r1 = j.jenkins.createProject(WorkflowJob.class, "r1");
             r1.setDefinition(new CpsFlowDefinition("""
-                    lock(resource: 'restart-shared', lockMode: 'SHARED') {
+                    lock(resource: 'restart-shared', access: 'READ') {
                       semaphore 'restart-sh-1'
                     }
                     echo 'r1 done'""", true));
 
             WorkflowJob r2 = j.jenkins.createProject(WorkflowJob.class, "r2");
             r2.setDefinition(new CpsFlowDefinition("""
-                    lock(resource: 'restart-shared', lockMode: 'SHARED') {
+                    lock(resource: 'restart-shared', access: 'READ') {
                       semaphore 'restart-sh-2'
                     }
                     echo 'r2 done'""", true));
 
             WorkflowJob w1 = j.jenkins.createProject(WorkflowJob.class, "w1");
             w1.setDefinition(new CpsFlowDefinition("""
-                    lock(resource: 'restart-shared', lockMode: 'EXCLUSIVE') {
+                    lock(resource: 'restart-shared', access: 'WRITE') {
                       echo 'w1 acquired'
                       semaphore 'restart-ex-1'
                     }
@@ -63,8 +63,8 @@ class LockModeRestartTest extends LockStepTestBase {
 
             LockableResource res = lrm.fromName("restart-shared");
             assertNotNull(res);
-            assertTrue(res.isSharedLocked());
-            assertEquals(2, res.getSharedHolderCount());
+            assertTrue(res.isReadLocked());
+            assertEquals(2, res.getReadHolderCount());
         });
 
         sessions.then(j -> {
@@ -72,10 +72,10 @@ class LockModeRestartTest extends LockStepTestBase {
             LockableResource res = lrm.fromName("restart-shared");
             assertNotNull(res);
             assertTrue(res.isLocked());
-            assertTrue(res.isSharedLocked());
-            assertFalse(res.isExclusiveLocked());
-            assertEquals(LockMode.SHARED, res.getLockMode());
-            assertEquals(2, res.getSharedHolderCount());
+            assertTrue(res.isReadLocked());
+            assertFalse(res.isWriteLocked());
+            assertEquals(LockMode.READ, res.getAccess());
+            assertEquals(2, res.getReadHolderCount());
 
             WorkflowJob r1 = j.jenkins.getItemByFullName("r1", WorkflowJob.class);
             WorkflowJob r2 = j.jenkins.getItemByFullName("r2", WorkflowJob.class);
@@ -84,17 +84,17 @@ class LockModeRestartTest extends LockStepTestBase {
             WorkflowRun b2 = r2.getBuildByNumber(1);
             WorkflowRun wb = w1.getBuildByNumber(1);
 
-            // Release first shared holder -> resource stays SHARED-locked by b2, w1 still waits
+            // Release first read holder -> resource stays READ-locked by b2, w1 still waits
             SemaphoreStep.success("restart-sh-1/1", null);
             j.waitForMessage("r1 done", b1);
             j.waitForCompletion(b1);
             j.assertBuildStatusSuccess(b1);
 
-            assertTrue(res.isSharedLocked());
-            assertEquals(1, res.getSharedHolderCount());
+            assertTrue(res.isReadLocked());
+            assertEquals(1, res.getReadHolderCount());
             isPaused(wb, 1, 1);
 
-            // Release second shared holder -> w1 acquires EXCLUSIVE immediately
+            // Release second read holder -> w1 acquires WRITE immediately
             SemaphoreStep.success("restart-sh-2/1", null);
             j.waitForMessage("r2 done", b2);
             j.waitForCompletion(b2);
@@ -103,8 +103,8 @@ class LockModeRestartTest extends LockStepTestBase {
             SemaphoreStep.waitForStart("restart-ex-1/1", wb);
             LockableResource afterEx = lrm.fromName("restart-shared");
             assertNotNull(afterEx);
-            assertTrue(afterEx.isExclusiveLocked());
-            assertEquals(LockMode.EXCLUSIVE, afterEx.getLockMode());
+            assertTrue(afterEx.isWriteLocked());
+            assertEquals(LockMode.WRITE, afterEx.getAccess());
 
             SemaphoreStep.success("restart-ex-1/1", null);
             j.waitForMessage("w1 done", wb);

@@ -918,11 +918,11 @@ public class LockableResourcesManager extends GlobalConfiguration {
     /** @since TODO */
     @Restricted(NoExternalUse.class)
     public boolean queue(List<LockableResource> resources, long queueItemId, String queueProjectName, String group) {
-        return queue(resources, queueItemId, queueProjectName, group, LockMode.EXCLUSIVE);
+        return queue(resources, queueItemId, queueProjectName, group, LockMode.WRITE);
     }
 
     /**
-     * Queues named resources for a Freestyle build with the given {@link LockMode}.
+     * Queues named resources for a Freestyle build with the given {@link LockMode} access level.
      */
     @Restricted(NoExternalUse.class)
     public boolean queue(
@@ -930,8 +930,8 @@ public class LockableResourcesManager extends GlobalConfiguration {
             long queueItemId,
             String queueProjectName,
             String group,
-            @Nullable LockMode lockMode) {
-        LockMode mode = LockMode.defaultIfNull(lockMode);
+            @Nullable LockMode access) {
+        LockMode mode = LockMode.defaultIfNull(access);
         try {
             for (LockableResource r : resources) {
                 validateGroup(r.getName(), null, group);
@@ -947,11 +947,11 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 if (r.isReserved() || r.isQueued(queueItemId) || r.isDisabled()) {
                     return false;
                 }
-                if (mode == LockMode.SHARED) {
+                if (mode == LockMode.READ) {
                     if (r.isReleaseDelayed()
                             || r.getRemoteLockedBy() != null
-                            || r.isExclusiveLocked()
-                            || isBlockedByExclusiveWaiter(r, null)) {
+                            || r.isWriteLocked()
+                            || isBlockedByWriteWaiter(r, null)) {
                         return false;
                     }
                 } else if (r.isLocked()) {
@@ -1148,10 +1148,10 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 return false;
             });
 
-            LockMode mode = requiredResources.getLockMode();
+            LockMode access = requiredResources.getAccess();
             for (LockableResource rs : candidates) {
                 if (number != 0 && (selected.size() >= number)) break;
-                if (isResourceAvailableForMode(rs, mode, true, null)) selected.add(rs);
+                if (isResourceAvailableForAccess(rs, access, true, null)) selected.add(rs);
             }
 
             // if did not get wanted amount or did not get all
@@ -1257,20 +1257,20 @@ public class LockableResourcesManager extends GlobalConfiguration {
 
     // ---------------------------------------------------------------------------
     /**
-     * Try to lock the resources in the specified {@link LockMode} (used by Freestyle builds).
+     * Try to lock the resources in the specified {@link LockMode} access level (used by Freestyle builds).
      */
     @Restricted(NoExternalUse.class)
     public boolean lock(
             List<LockableResource> resourcesToLock,
             Run<?, ?> build,
             @Nullable String reason,
-            @Nullable LockMode lockMode) {
-        LockMode mode = LockMode.defaultIfNull(lockMode);
-        LinkedHashMap<LockableResource, LockMode> resourcesWithModes = new LinkedHashMap<>();
+            @Nullable LockMode access) {
+        LockMode mode = LockMode.defaultIfNull(access);
+        LinkedHashMap<LockableResource, LockMode> resourcesWithAccess = new LinkedHashMap<>();
         for (LockableResource r : resourcesToLock) {
-            resourcesWithModes.put(r, mode);
+            resourcesWithAccess.put(r, mode);
         }
-        return lock(resourcesWithModes, build, reason, null, null);
+        return lock(resourcesWithAccess, build, reason, null, null);
     }
 
     // ---------------------------------------------------------------------------
@@ -1287,29 +1287,28 @@ public class LockableResourcesManager extends GlobalConfiguration {
             @Nullable String reason,
             @CheckForNull String shareId,
             @CheckForNull String shareHolderEntry) {
-        LinkedHashMap<LockableResource, LockMode> resourcesWithModes = new LinkedHashMap<>();
+        LinkedHashMap<LockableResource, LockMode> resourcesWithAccess = new LinkedHashMap<>();
         for (LockableResource r : resourcesToLock) {
-            resourcesWithModes.put(r, LockMode.EXCLUSIVE);
+            resourcesWithAccess.put(r, LockMode.WRITE);
         }
-        return lock(resourcesWithModes, build, reason, shareId, shareHolderEntry);
+        return lock(resourcesWithAccess, build, reason, shareId, shareHolderEntry);
     }
 
     // ---------------------------------------------------------------------------
     /**
-     * Atomically acquires each resource in {@code resourcesWithModes} in its requested
-     * {@link LockMode} ({@link LockMode#EXCLUSIVE} or {@link LockMode#SHARED}). If any resource
-     * cannot be acquired in its requested mode, no resource is modified and {@code false} is
-     * returned.
+     * Atomically acquires each resource in {@code resourcesWithAccess} in its requested
+     * {@link LockMode} ({@link LockMode#WRITE} or {@link LockMode#READ}). If any resource cannot be
+     * acquired in its requested access mode, no resource is modified and {@code false} is returned.
      */
     @Restricted(NoExternalUse.class)
     public boolean lock(
-            @NonNull Map<LockableResource, LockMode> resourcesWithModes,
+            @NonNull Map<LockableResource, LockMode> resourcesWithAccess,
             Run<?, ?> build,
             @Nullable String reason,
             @CheckForNull String shareId,
             @CheckForNull String shareHolderEntry) {
 
-        List<LockableResource> resourcesToLock = new ArrayList<>(resourcesWithModes.keySet());
+        List<LockableResource> resourcesToLock = new ArrayList<>(resourcesWithAccess.keySet());
         LOGGER.fine("lock it: " + resourcesToLock + " for build " + build + " with reason: " + reason);
 
         if (build == null) {
@@ -1318,15 +1317,15 @@ public class LockableResourcesManager extends GlobalConfiguration {
         }
 
         // Validate all resources atomically before mutating any state.
-        for (Map.Entry<LockableResource, LockMode> entry : resourcesWithModes.entrySet()) {
+        for (Map.Entry<LockableResource, LockMode> entry : resourcesWithAccess.entrySet()) {
             LockableResource r = entry.getKey();
             LockMode mode = LockMode.defaultIfNull(entry.getValue());
             if (r.isReserved() || r.isDisabled()) {
                 LOGGER.warning("lock() for build " + build + " will fails, because " + getCauses(List.of(r)));
                 return false;
             }
-            if (mode == LockMode.SHARED) {
-                if (r.isReleaseDelayed() || r.getRemoteLockedBy() != null || r.isExclusiveLocked()) {
+            if (mode == LockMode.READ) {
+                if (r.isReleaseDelayed() || r.getRemoteLockedBy() != null || r.isWriteLocked()) {
                     LOGGER.warning("lock() for build " + build + " will fails, because " + getCauses(List.of(r)));
                     return false;
                 }
@@ -1336,19 +1335,19 @@ public class LockableResourcesManager extends GlobalConfiguration {
             }
         }
 
-        for (Map.Entry<LockableResource, LockMode> entry : resourcesWithModes.entrySet()) {
+        for (Map.Entry<LockableResource, LockMode> entry : resourcesWithAccess.entrySet()) {
             LockableResource r = entry.getKey();
             LockMode mode = LockMode.defaultIfNull(entry.getValue());
             r.unqueue();
-            if (mode == LockMode.SHARED) {
+            if (mode == LockMode.READ) {
                 String holderEntry = shareHolderEntry != null ? shareHolderEntry : build.getExternalizableId();
-                r.acquireShared(build, holderEntry);
+                r.acquireRead(build, holderEntry);
                 if (reason != null
                         && !reason.isEmpty()
                         && (r.getLockReason() == null || r.getLockReason().isEmpty())) {
                     r.setLockReason(reason);
                 }
-                audit("LOCAL", "ACQUIRED_SHARED", r.getName(), build.getExternalizableId());
+                audit("LOCAL", "ACQUIRED_READ", r.getName(), build.getExternalizableId());
             } else {
                 if (shareHolderEntry != null) {
                     r.startShare(build, shareId, shareHolderEntry);
@@ -1824,13 +1823,13 @@ public class LockableResourcesManager extends GlobalConfiguration {
         List<LockableResource> requiredResourceForNextContext =
                 this.fromNamesWithoutQueueProcessing(nextContext.candidates);
         LOGGER.finest("nextContext real candidates: " + requiredResourceForNextContext);
-        LinkedHashMap<LockableResource, LockMode> requiredWithModes = new LinkedHashMap<>();
-        Map<String, LockMode> modes = nextContext.candidateModes;
+        LinkedHashMap<LockableResource, LockMode> requiredWithAccess = new LinkedHashMap<>();
+        Map<String, LockMode> accessModes = nextContext.candidateAccess;
         for (LockableResource r : requiredResourceForNextContext) {
-            LockMode mode = modes != null ? LockMode.defaultIfNull(modes.get(r.getName())) : LockMode.EXCLUSIVE;
-            requiredWithModes.put(r, mode);
+            LockMode mode = accessModes != null ? LockMode.defaultIfNull(accessModes.get(r.getName())) : LockMode.WRITE;
+            requiredWithAccess.put(r, mode);
         }
-        boolean locked = this.lock(requiredWithModes, build, nextContext.getReason(), null, entry);
+        boolean locked = this.lock(requiredWithAccess, build, nextContext.getReason(), null, entry);
         if (!locked) {
             // defensive; shall never happen
             LOGGER.warning("Can not lock resources: " + requiredResourceForNextContext);
@@ -2034,19 +2033,19 @@ public class LockableResourcesManager extends GlobalConfiguration {
             LOGGER.fine("take this (shared): " + entry);
             return entry;
         }
-        LinkedHashMap<LockableResource, LockMode> candidatesWithModes =
-                this.getAvailableResourcesWithModes(entry.getResources(), null, null, r -> true, entry);
-        if (candidatesWithModes == null || candidatesWithModes.isEmpty()) {
+        LinkedHashMap<LockableResource, LockMode> candidatesWithAccess =
+                this.getAvailableResourcesWithAccess(entry.getResources(), null, null, r -> true, entry);
+        if (candidatesWithAccess == null || candidatesWithAccess.isEmpty()) {
             return null;
         }
 
-        List<LockableResource> candidates = new ArrayList<>(candidatesWithModes.keySet());
+        List<LockableResource> candidates = new ArrayList<>(candidatesWithAccess.keySet());
         entry.candidates = getResourcesNames(candidates);
-        LinkedHashMap<String, LockMode> modeMap = new LinkedHashMap<>();
-        for (Map.Entry<LockableResource, LockMode> e : candidatesWithModes.entrySet()) {
-            modeMap.put(e.getKey().getName(), e.getValue());
+        LinkedHashMap<String, LockMode> accessMap = new LinkedHashMap<>();
+        for (Map.Entry<LockableResource, LockMode> e : candidatesWithAccess.entrySet()) {
+            accessMap.put(e.getKey().getName(), e.getValue());
         }
-        entry.candidateModes = modeMap;
+        entry.candidateAccess = accessMap;
         LOGGER.fine("take this: " + entry);
         return entry;
     }
@@ -2117,12 +2116,12 @@ public class LockableResourcesManager extends GlobalConfiguration {
         }
     }
 
-    /** Held exclusively by a build, through holder entries, and not reserved, stolen or held remotely. */
+    /** Held in WRITE mode by a build, through holder entries, and not reserved, stolen or held remotely. */
     private static boolean isSharedLocalHold(@NonNull LockableResource r) {
         return r.getRemoteLockedBy() == null
                 && !r.isReserved()
                 && !r.isStolen()
-                && !r.isSharedLocked()
+                && !r.isReadLocked()
                 && r.getBuild() != null
                 && r.hasShareHolders();
     }
@@ -2702,7 +2701,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
             unreserveResources(resources);
 
             while (proceedNextContext()) {
-                // process as many contexts as possible (e.g. multiple waiting SHARED locks)
+                // process as many contexts as possible (e.g. multiple waiting READ locks)
             }
 
             save();
@@ -2890,25 +2889,25 @@ public class LockableResourcesManager extends GlobalConfiguration {
             final @Nullable ResourceSelectStrategy selectStrategy,
             @NonNull final Predicate<LockableResource> candidateFilter) {
         LinkedHashMap<LockableResource, LockMode> result =
-                getAvailableResourcesWithModes(requiredResourcesList, logger, selectStrategy, candidateFilter, null);
+                getAvailableResourcesWithAccess(requiredResourcesList, logger, selectStrategy, candidateFilter, null);
         return result == null ? null : new ArrayList<>(result.keySet());
     }
 
     /**
-     * Resolves available resources along with the {@link LockMode} each resource should be acquired
-     * in. Returns {@code null} if not all requirements can be satisfied.
+     * Resolves available resources along with the {@link LockMode} access level each resource
+     * should be acquired in. Returns {@code null} if not all requirements can be satisfied.
      */
     @CheckForNull
     @Restricted(NoExternalUse.class)
-    public LinkedHashMap<LockableResource, LockMode> getAvailableResourcesWithModes(
+    public LinkedHashMap<LockableResource, LockMode> getAvailableResourcesWithAccess(
             final List<LockableResourcesStruct> requiredResourcesList,
             final @Nullable PrintStream logger,
             final @Nullable ResourceSelectStrategy selectStrategy) {
-        return getAvailableResourcesWithModes(requiredResourcesList, logger, selectStrategy, r -> true, null);
+        return getAvailableResourcesWithAccess(requiredResourcesList, logger, selectStrategy, r -> true, null);
     }
 
     @CheckForNull
-    private LinkedHashMap<LockableResource, LockMode> getAvailableResourcesWithModes(
+    private LinkedHashMap<LockableResource, LockMode> getAvailableResourcesWithAccess(
             final List<LockableResourcesStruct> requiredResourcesList,
             final @Nullable PrintStream logger,
             final @Nullable ResourceSelectStrategy selectStrategy,
@@ -2935,9 +2934,9 @@ public class LockableResourcesManager extends GlobalConfiguration {
             @NonNull final Predicate<LockableResource> candidateFilter,
             @CheckForNull final QueuedContextStruct stopBefore) {
         List<LockableResource> candidates = new ArrayList<>();
-        LinkedHashMap<LockableResource, LockMode> selectedWithModes = new LinkedHashMap<>();
+        LinkedHashMap<LockableResource, LockMode> selectedWithAccess = new LinkedHashMap<>();
         for (LockableResourcesStruct requiredResources : requiredResourcesList) {
-            LockMode mode = requiredResources.getLockMode();
+            LockMode mode = requiredResources.getAccess();
             Predicate<LockableResource> groupFilter =
                     candidateFilter.and(r -> requiredResources.getGroup().equals(r.getGroup()));
             List<LockableResource> available = new ArrayList<>();
@@ -3004,11 +3003,11 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 // Therefore keep it here as warning for now
                 printLogs("Extra filter tries to allocate pre-reserved resources.", logger, Level.WARNING);
                 for (LockableResource r : available) {
-                    if (mode == LockMode.EXCLUSIVE && selectedWithModes.get(r) == LockMode.SHARED) {
-                        if (!isResourceAvailableForMode(r, LockMode.EXCLUSIVE, false, stopBefore)) {
+                    if (mode == LockMode.WRITE && selectedWithAccess.get(r) == LockMode.READ) {
+                        if (!isResourceAvailableForAccess(r, LockMode.WRITE, false, stopBefore)) {
                             return null;
                         }
-                        selectedWithModes.put(r, LockMode.EXCLUSIVE);
+                        selectedWithAccess.put(r, LockMode.WRITE);
                     }
                 }
                 available.removeAll(candidates);
@@ -3016,11 +3015,11 @@ public class LockableResourcesManager extends GlobalConfiguration {
 
             candidates.addAll(available);
             for (LockableResource r : available) {
-                selectedWithModes.put(r, mode);
+                selectedWithAccess.put(r, mode);
             }
         }
 
-        return selectedWithModes;
+        return selectedWithAccess;
     }
 
     @CheckForNull
@@ -3031,9 +3030,9 @@ public class LockableResourcesManager extends GlobalConfiguration {
             Predicate<LockableResource> candidateFilter,
             @CheckForNull final QueuedContextStruct stopBefore) {
         List<List<LockableResource>> candidatesPerSlot = new ArrayList<>();
-        List<LockMode> modesPerSlot = new ArrayList<>();
+        List<LockMode> accessPerSlot = new ArrayList<>();
         for (LockableResourcesStruct requirement : requirements) {
-            LockMode mode = requirement.getLockMode();
+            LockMode mode = requirement.getAccess();
             // Same group scoping as the non-distinct path: a requirement only ever sees its own group.
             Predicate<LockableResource> groupFilter =
                     candidateFilter.and(r -> requirement.getGroup().equals(r.getGroup()));
@@ -3050,7 +3049,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                             Level.FINE);
                     return null;
                 }
-                available.removeIf(r -> !isResourceAvailableForMode(r, mode, false, stopBefore));
+                available.removeIf(r -> !isResourceAvailableForAccess(r, mode, false, stopBefore));
                 if (available.size() < amount) {
                     printLogs(
                             "Found " + available.size() + " free candidate(s). Waiting for correct amount: " + amount
@@ -3065,7 +3064,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 // ResourceMatcher tries candidates in list order, so the list order is the preference
                 for (int i = 0; i < amount; i++) {
                     candidatesPerSlot.add(available);
-                    modesPerSlot.add(mode);
+                    accessPerSlot.add(mode);
                 }
             } else if (requirement.isGroupOnly() || (requirement.label != null && !requirement.label.isBlank())) {
                 List<LockableResource> possible = requirement.isGroupOnly()
@@ -3086,7 +3085,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 }
                 // Preserve label eligibility, including the existing treatment of freestyle queue markers.
                 List<LockableResource> available = new ArrayList<>(possible);
-                available.removeIf(r -> !isResourceAvailableForMode(r, mode, false, stopBefore));
+                available.removeIf(r -> !isResourceAvailableForAccess(r, mode, false, stopBefore));
                 if (amount == 0 || available.size() < amount) {
                     printLogs(
                             "Found " + available.size() + " available resource(s)"
@@ -3101,7 +3100,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 }
                 for (int i = 0; i < amount; i++) {
                     candidatesPerSlot.add(available);
-                    modesPerSlot.add(mode);
+                    accessPerSlot.add(mode);
                 }
             } else if (requirement.required != null && !requirement.required.isEmpty()) {
                 List<String> names = getResourcesNames(requirement.required);
@@ -3114,7 +3113,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 }
                 for (LockableResource resource : available) {
                     candidatesPerSlot.add(Collections.singletonList(resource));
-                    modesPerSlot.add(mode);
+                    accessPerSlot.add(mode);
                 }
             } else {
                 printLogs("No resource selector in requirement: " + requirement, logger, Level.WARNING);
@@ -3131,7 +3130,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
         }
         LinkedHashMap<LockableResource, LockMode> result = new LinkedHashMap<>();
         for (int i = 0; i < assignment.size(); i++) {
-            result.put(assignment.get(i), modesPerSlot.get(i));
+            result.put(assignment.get(i), accessPerSlot.get(i));
         }
         return result;
     }
@@ -3140,7 +3139,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
     private boolean areAllAvailable(
             List<LockableResource> resources, @NonNull LockMode mode, @CheckForNull QueuedContextStruct stopBefore) {
         for (LockableResource resource : resources) {
-            if (!isResourceAvailableForMode(resource, mode, true, stopBefore)) {
+            if (!isResourceAvailableForAccess(resource, mode, true, stopBefore)) {
                 return false;
             }
         }
@@ -3149,19 +3148,19 @@ public class LockableResourcesManager extends GlobalConfiguration {
 
     // ---------------------------------------------------------------------------
     /**
-     * Checks whether {@code resource} can be acquired in {@code mode}.
+     * Checks whether {@code resource} can be acquired in {@code access} mode.
      *
-     * <p>For {@link LockMode#EXCLUSIVE}: requires no reservation, not disabled, not locked (neither
-     * exclusive nor shared), and (when {@code checkQueued} is true) not queued.
+     * <p>For {@link LockMode#WRITE}: requires no reservation, not disabled, not locked (neither
+     * write nor read), and (when {@code checkQueued} is true) not queued.
      *
-     * <p>For {@link LockMode#SHARED}: requires no reservation, not disabled, no pending release
-     * delay, no remote lock, no exclusive lock, (when {@code checkQueued} is true) not queued, and
-     * no {@link LockMode#EXCLUSIVE} waiter ahead in the queue matching this resource (writer
-     * starvation prevention). Must be called under {@link #syncResources}.
+     * <p>For {@link LockMode#READ}: requires no reservation, not disabled, no pending release
+     * delay, no remote lock, no write lock, (when {@code checkQueued} is true) not queued, and no
+     * {@link LockMode#WRITE} waiter ahead in the queue matching this resource (writer starvation
+     * prevention). Must be called under {@link #syncResources}.
      */
-    private boolean isResourceAvailableForMode(
+    private boolean isResourceAvailableForAccess(
             @NonNull LockableResource resource,
-            @NonNull LockMode mode,
+            @NonNull LockMode access,
             boolean checkQueued,
             @CheckForNull QueuedContextStruct stopBefore) {
         if (resource.isReserved() || resource.isDisabled()) {
@@ -3170,22 +3169,22 @@ public class LockableResourcesManager extends GlobalConfiguration {
         if (checkQueued && resource.isQueued()) {
             return false;
         }
-        if (mode == LockMode.SHARED) {
-            if (resource.isReleaseDelayed() || resource.getRemoteLockedBy() != null || resource.isExclusiveLocked()) {
+        if (access == LockMode.READ) {
+            if (resource.isReleaseDelayed() || resource.getRemoteLockedBy() != null || resource.isWriteLocked()) {
                 return false;
             }
-            return !isBlockedByExclusiveWaiter(resource, stopBefore);
+            return !isBlockedByWriteWaiter(resource, stopBefore);
         }
         return !resource.isLocked();
     }
 
     /**
-     * Returns {@code true} if an {@link LockMode#EXCLUSIVE} request ahead of {@code stopBefore}
-     * (or anywhere in the queue when {@code stopBefore} is {@code null}) is waiting for a resource
-     * set that matches {@code resource}. Prevents continuous incoming {@link LockMode#SHARED}
-     * requests from starving waiting writers. Must be called under {@link #syncResources}.
+     * Returns {@code true} if a {@link LockMode#WRITE} request ahead of {@code stopBefore} (or
+     * anywhere in the queue when {@code stopBefore} is {@code null}) is waiting for a resource set
+     * that matches {@code resource}. Prevents continuous incoming {@link LockMode#READ} requests
+     * from starving waiting writers. Must be called under {@link #syncResources}.
      */
-    private boolean isBlockedByExclusiveWaiter(
+    private boolean isBlockedByWriteWaiter(
             @NonNull LockableResource resource, @CheckForNull QueuedContextStruct stopBefore) {
         for (QueuedContextStruct queued : this.queuedContexts) {
             if (queued == stopBefore) {
@@ -3199,9 +3198,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 continue;
             }
             for (LockableResourcesStruct struct : structs) {
-                if (struct != null
-                        && struct.getLockMode() == LockMode.EXCLUSIVE
-                        && structMatchesResource(struct, resource)) {
+                if (struct != null && struct.getAccess() == LockMode.WRITE && structMatchesResource(struct, resource)) {
                     return true;
                 }
             }
@@ -3315,7 +3312,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
         for (LockableResource r : candidates) {
             // TODO: it shall be used isFree() here, but in that case we need to change the
             // logic in parametrized builds and that is much more effort as I want to spend here now
-            if (isResourceAvailableForMode(r, mode, false, stopBefore)) {
+            if (isResourceAvailableForAccess(r, mode, false, stopBefore)) {
                 found.add(r);
             }
 
@@ -3398,7 +3395,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
         List<LockableResource> found = new ArrayList<>();
         for (LockableResource r : candidates) {
             // same eligibility as label candidates
-            if (isResourceAvailableForMode(r, mode, false, stopBefore)) {
+            if (isResourceAvailableForAccess(r, mode, false, stopBefore)) {
                 found.add(r);
                 if (found.size() >= amount) {
                     return found;

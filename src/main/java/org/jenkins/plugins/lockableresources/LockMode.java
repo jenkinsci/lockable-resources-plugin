@@ -10,20 +10,33 @@ import edu.umd.cs.findbugs.annotations.NonNull;
 import java.util.Locale;
 
 /**
- * Mode in which a lockable resource is acquired.
+ * Access mode in which a lockable resource is acquired.
  *
  * <ul>
- *   <li>{@link #EXCLUSIVE} (default): Only one holder may hold the resource at a time (write lock).
- *   <li>{@link #SHARED}: Multiple holders may hold the resource concurrently (read lock), while
- *       excluding any {@link #EXCLUSIVE} holder.
+ *   <li>{@link #WRITE} (default): Only one holder may hold the resource at a time (blocks both READ
+ *       and WRITE locks).
+ *   <li>{@link #READ}: Multiple holders may hold the resource concurrently (allows other READ
+ *       locks, blocks WRITE locks).
  * </ul>
  */
 public enum LockMode {
-    EXCLUSIVE,
-    SHARED;
+    WRITE("WRITE (exclusive \u2014 blocks both READ and WRITE locks)"),
+    READ("READ (shared \u2014 allows other READ locks, blocks WRITE locks)");
+
+    private final String displayName;
+
+    LockMode(String displayName) {
+        this.displayName = displayName;
+    }
+
+    /** Human-readable label shown in UI dropdowns. */
+    @NonNull
+    public String getDisplayName() {
+        return displayName;
+    }
 
     /**
-     * Parses a lock mode string case-insensitively, defaulting to {@link #EXCLUSIVE} when null or
+     * Parses an access mode string case-insensitively, defaulting to {@link #WRITE} when null or
      * blank.
      *
      * @throws IllegalArgumentException if the value is non-blank and not a valid {@link LockMode}
@@ -31,18 +44,18 @@ public enum LockMode {
     @NonNull
     public static LockMode parse(@CheckForNull String value) {
         if (value == null || value.trim().isEmpty()) {
-            return EXCLUSIVE;
+            return WRITE;
         }
         try {
             return LockMode.valueOf(value.trim().toUpperCase(Locale.ENGLISH));
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException(Messages.error_invalidLockMode(value, "EXCLUSIVE, SHARED"), e);
+            throw new IllegalArgumentException(Messages.error_invalidAccess(value, "WRITE, READ"), e);
         }
     }
 
-    /** Returns {@code mode} if non-null, or {@link #EXCLUSIVE} as the backward-compatible default. */
+    /** Returns {@code mode} if non-null, or {@link #WRITE} as the backward-compatible default. */
     @NonNull
     public static LockMode defaultIfNull(@CheckForNull LockMode mode) {
-        return mode != null ? mode : EXCLUSIVE;
+        return mode != null ? mode : WRITE;
     }
 }

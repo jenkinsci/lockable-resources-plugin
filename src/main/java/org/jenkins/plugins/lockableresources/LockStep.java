@@ -85,10 +85,11 @@ public class LockStep extends Step implements Serializable {
     public String resourceSelectStrategy = ResourceSelectStrategy.SEQUENTIAL.name();
 
     /**
-     * Mode in which the resource(s) are locked: {@code EXCLUSIVE} (default) or {@code SHARED}.
+     * Access mode in which the resource(s) are locked: {@code WRITE} (default, exclusive) or
+     * {@code READ} (shared).
      */
     @SuppressFBWarnings(value = "PA_PUBLIC_PRIMITIVE_ATTRIBUTE", justification = "Preserve API compatibility.")
-    public String lockMode = LockMode.EXCLUSIVE.name();
+    public String access = LockMode.WRITE.name();
 
     @SuppressFBWarnings(value = "PA_PUBLIC_PRIMITIVE_ATTRIBUTE", justification = "Preserve API compatibility.")
     public boolean skipIfLocked = false;
@@ -186,13 +187,13 @@ public class LockStep extends Step implements Serializable {
         }
     }
 
-    public String getLockMode() {
-        return LockMode.parse(lockMode).name();
+    public String getAccess() {
+        return LockMode.parse(access).name();
     }
 
     @DataBoundSetter
-    public void setLockMode(@Nullable String lockMode) {
-        this.lockMode = LockMode.parse(lockMode).name();
+    public void setAccess(@Nullable String access) {
+        this.access = LockMode.parse(access).name();
     }
 
     @DataBoundSetter
@@ -354,19 +355,19 @@ public class LockStep extends Step implements Serializable {
         }
 
         @RequirePOST
-        public ListBoxModel doFillLockModeItems(@AncestorInPath Item item) {
+        public ListBoxModel doFillAccessItems(@AncestorInPath Item item) {
             ListBoxModel items = new ListBoxModel();
             if (!LockStepResource.DescriptorImpl.hasConfigurePermission(item)) {
                 return items;
             }
             for (LockMode mode : LockMode.values()) {
-                items.add(mode.name());
+                items.add(mode.getDisplayName(), mode.name());
             }
             return items;
         }
 
         @RequirePOST
-        public static FormValidation doCheckLockMode(@QueryParameter String value, @AncestorInPath Item item) {
+        public static FormValidation doCheckAccess(@QueryParameter String value, @AncestorInPath Item item) {
             if (!LockStepResource.DescriptorImpl.hasConfigurePermission(item)) {
                 return FormValidation.ok();
             }
@@ -450,8 +451,8 @@ public class LockStep extends Step implements Serializable {
             if (this.shareId != null) {
                 ret += ", Share id: " + this.shareId;
             }
-            if (LockMode.parse(this.lockMode) == LockMode.SHARED) {
-                ret += ", Mode: SHARED";
+            if (LockMode.parse(this.access) == LockMode.READ) {
+                ret += ", Access: READ";
             }
             return ret;
         } else {
@@ -462,8 +463,8 @@ public class LockStep extends Step implements Serializable {
     // -------------------------------------------------------------------------
     /** Label and resource are mutual exclusive. */
     public void validate(boolean allowEmptyOrNullValues) {
-        // Validate lockMode first in case it was assigned directly on the public field.
-        LockMode.parse(lockMode);
+        // Validate access first in case it was assigned directly on the public field.
+        LockMode.parse(access);
         // First, so that a wrong combination is reported as such and not as e.g. a missing label.
         validateShareId();
         LockStepResource.validate(
@@ -520,13 +521,13 @@ public class LockStep extends Step implements Serializable {
         if (isGroupOnly()) {
             throw new IllegalArgumentException(Messages.error_shareIdWithGroupOnly());
         }
-        if (LockMode.parse(lockMode) == LockMode.SHARED) {
-            throw new IllegalArgumentException(Messages.error_shareIdWithSharedLockMode());
+        if (LockMode.parse(access) == LockMode.READ) {
+            throw new IllegalArgumentException(Messages.error_shareIdWithReadAccess());
         }
         if (extra != null) {
             for (LockStepResource e : extra) {
-                if (e.getLockMode() != null && LockMode.parse(e.getLockMode()) == LockMode.SHARED) {
-                    throw new IllegalArgumentException(Messages.error_shareIdWithSharedLockMode());
+                if (e.getAccess() != null && LockMode.parse(e.getAccess()) == LockMode.READ) {
+                    throw new IllegalArgumentException(Messages.error_shareIdWithReadAccess());
                 }
                 if (e.candidates != null) {
                     throw new IllegalArgumentException(Messages.error_shareIdWithCandidates());
@@ -548,7 +549,7 @@ public class LockStep extends Step implements Serializable {
             LockStepResource main = new LockStepResource(resource, label, quantity, reason);
             main.candidates = candidates;
             main.setGroup(getGroup());
-            main.setLockMode(getLockMode());
+            main.setAccess(getAccess());
             resources.add(main);
         }
 
@@ -558,7 +559,7 @@ public class LockStep extends Step implements Serializable {
                         new LockStepResource(selector.resource, selector.label, selector.quantity, selector.reason);
                 resolved.candidates = selector.candidates;
                 resolved.setGroup(selector.getGroup() == null ? getGroup() : selector.getGroup());
-                resolved.setLockMode(selector.getLockMode() == null ? getLockMode() : selector.getLockMode());
+                resolved.setAccess(selector.getAccess() == null ? getAccess() : selector.getAccess());
                 resources.add(resolved);
             }
         }

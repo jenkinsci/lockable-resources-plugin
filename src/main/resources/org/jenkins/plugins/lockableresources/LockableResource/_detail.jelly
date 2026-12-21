@@ -49,7 +49,7 @@
             <j:when test="${it.locked}">
               <strong class="lr-resource-detail__status jenkins-!-warning-color">
                 <j:choose>
-                  <j:when test="${it.sharedLocked}">${%status.sharedLocked(it.sharedHolderCount)}</j:when>
+                  <j:when test="${it.readLocked}">${%status.readLocked(it.readHolderCount)}</j:when>
                   <j:otherwise>${%status.locked}</j:otherwise>
                 </j:choose>
               </strong>

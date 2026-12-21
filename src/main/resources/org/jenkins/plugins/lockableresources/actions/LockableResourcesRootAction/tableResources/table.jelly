@@ -134,8 +134,8 @@ THE SOFTWARE.
                 <!-- Locked by job -->
                 <j:when test="${resource.locked}">
                   <j:choose>
-                    <j:when test="${resource.sharedLocked}">
-                      ${%resource.status.sharedLocked(resource.sharedHolderCount)}
+                    <j:when test="${resource.readLocked}">
+                      ${%resource.status.readLocked(resource.readHolderCount)}
                     </j:when>
                     <j:otherwise>
                       ${%resource.status.locked}
