@@ -155,8 +155,6 @@ public class LockStep extends Step implements Serializable {
      * When true, a resource that this step creates because it locks a name that does not exist is a
      * regular resource and stays after the block releases it. When false (default) it is ephemeral, unless
      * the global {@link LockableResourcesManager#isKeepEphemeralResources()} option is enabled.
-     *
-     * @since TODO
      */
     @SuppressFBWarnings(value = "PA_PUBLIC_PRIMITIVE_ATTRIBUTE", justification = "Same style as the other fields.")
     public boolean keepResource = false;
@@ -306,12 +304,10 @@ public class LockStep extends Step implements Serializable {
         this.onCancelDelay = Math.max(0, onCancelDelay);
     }
 
-    /** @since TODO */
     public boolean isKeepResource() {
         return keepResource;
     }
 
-    /** @since TODO */
     @DataBoundSetter
     public void setKeepResource(boolean keepResource) {
         this.keepResource = keepResource;

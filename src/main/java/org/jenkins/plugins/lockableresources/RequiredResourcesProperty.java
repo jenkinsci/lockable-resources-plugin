@@ -232,12 +232,10 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
         this.access = LockMode.parse(access).name();
     }
 
-    /** @since TODO */
     public boolean isKeepResource() {
         return keepResource;
     }
 
-    /** @since TODO */
     @DataBoundSetter
     public void setKeepResource(boolean keepResource) {
         this.keepResource = keepResource;

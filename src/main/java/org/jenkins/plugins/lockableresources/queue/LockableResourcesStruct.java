@@ -76,13 +76,11 @@ public class LockableResourcesStruct implements Serializable {
      */
     private boolean keepResource;
 
-    /** @since TODO */
     @Restricted(NoExternalUse.class)
     public boolean isKeepResource() {
         return keepResource;
     }
 
-    /** @since TODO */
     @Restricted(NoExternalUse.class)
     public void setKeepResource(boolean keepResource) {
         this.keepResource = keepResource;
