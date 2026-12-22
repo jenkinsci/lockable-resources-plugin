@@ -3793,10 +3793,9 @@ public class LockableResourcesManager extends GlobalConfiguration {
                         "Cannot abort {0} holding lock [{1}]: no active executor or flow execution found.",
                         new Object[] {target.getFullDisplayName(), resourceDescription});
             } else {
-                LOGGER.log(
-                        Level.FINE,
-                        "Cannot abort {0} holding lock [{1}]: no active executor found.",
-                        new Object[] {target.getFullDisplayName(), resourceDescription});
+                LOGGER.log(Level.FINE, "Cannot abort {0} holding lock [{1}]: no active executor found.", new Object[] {
+                    target.getFullDisplayName(), resourceDescription
+                });
             }
         }
     }
