@@ -270,6 +270,30 @@ public class RemoteApiClient {
         send(remote.getServerId(), "POST", path, request);
     }
 
+    /**
+     * POST /lease/{lockId}/update - changes a resource the lock holds (the remote {@code updateLock}).
+     *
+     * @param fields what to change, in the server's field names ({@code resource}, {@code disabledCause})
+     */
+    public void updateLease(
+            @NonNull RemoteConnection remote,
+            @NonNull String authorizationHeader,
+            @NonNull String lockId,
+            @NonNull JSONObject fields)
+            throws RemoteApiException {
+        String encodedLockId = URLEncoder.encode(lockId, StandardCharsets.UTF_8);
+        String path = "/lease/" + encodedLockId + "/update";
+        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder(resolve(remote, path))
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .timeout(requestTimeout)
+                .POST(HttpRequest.BodyPublishers.ofString(fields.toString()));
+
+        applyAuthorizationHeader(requestBuilder, authorizationHeader);
+        HttpRequest request = requestBuilder.build();
+        send(remote.getServerId(), "POST", path, request);
+    }
+
     private DecodedJsonResponse sendAndDecodeJson(String serverId, String method, String path, HttpRequest request)
             throws RemoteApiException {
         HttpResponse<String> response = send(serverId, method, path, request);
