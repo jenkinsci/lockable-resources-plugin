@@ -28,6 +28,9 @@
   <f:entry field="skipIfLocked">
     <f:checkbox title="${%entry.skipIfLocked.title}"/>
   </f:entry>
+  <f:entry field="abortPrevious">
+    <f:checkbox title="${%entry.abortPrevious.title}"/>
+  </f:entry>
   <f:entry title="${%entry.resourceSelectStrategy.title}" field="resourceSelectStrategy">
     <f:select/>
   </f:entry>

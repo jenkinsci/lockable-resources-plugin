@@ -91,6 +91,8 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
         }
         step.validate(lrm.isAllowEmptyOrNullValues());
 
+        List<Run<?, ?>> buildsToAbort = Collections.emptyList();
+        boolean skipped = false;
         synchronized (LockableResourcesManager.syncResources) {
             LockableResourcesManager.printLogs("Trying to acquire lock on [" + step + "]", Level.FINE, LOGGER, logger);
 
@@ -155,68 +157,76 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                     // validate() allows only named resources with a share id
                     available = lrm.acquireShared(resourceNames, run, step.shareId, entry, step.reason, logger);
                     if (available == null) {
-                        return onLockFailed(logger, resourceHolderList);
+                        buildsToAbort = new ArrayList<>();
+                        skipped = onLockFailed(logger, resourceHolderList, run, buildsToAbort);
+                    } else {
+                        for (LockableResource resource : available) {
+                            lockedResources.put(resource.getName(), resource.getProperties());
+                        }
+                        LockStepExecution.proceed(
+                                lockedResources,
+                                getContext(),
+                                step.toString(),
+                                step.variable,
+                                entry,
+                                step.shareId,
+                                step.onReleaseDelay,
+                                step.onCancelDelay);
+                        lrm.admitJoinableContexts();
+                        return false;
                     }
-                    for (LockableResource resource : available) {
-                        lockedResources.put(resource.getName(), resource.getProperties());
+                } else {
+                    // determine if there are enough resources available to proceed
+                    LinkedHashMap<LockableResource, LockMode> availableWithAccess =
+                            lrm.getAvailableResourcesWithAccess(resourceHolderList, logger, resourceSelectStrategy);
+                    if (availableWithAccess == null || availableWithAccess.isEmpty()) {
+                        LOGGER.fine("No available resources: " + availableWithAccess);
+                        buildsToAbort = new ArrayList<>();
+                        skipped = onLockFailed(logger, resourceHolderList, run, buildsToAbort);
+                    } else if (!lrm.lock(availableWithAccess, run, step.reason, null, entry)) {
+                        // this here is very defensive code, and you will probably never hit it. (hopefully)
+                        LOGGER.warning(
+                                "Internal program error: Can not lock resources: " + availableWithAccess.keySet());
+                        buildsToAbort = new ArrayList<>();
+                        skipped = onLockFailed(logger, resourceHolderList, run, buildsToAbort);
+                    } else {
+                        // since LockableResource contains transient variables, they cannot be correctly serialized
+                        // hence we use their unique resource names and properties
+                        for (LockableResource resource : availableWithAccess.keySet()) {
+                            lockedResources.put(resource.getName(), resource.getProperties());
+                        }
+                        LockStepExecution.proceed(
+                                lockedResources,
+                                getContext(),
+                                step.toString(),
+                                step.variable,
+                                entry,
+                                step.shareId,
+                                step.onReleaseDelay,
+                                step.onCancelDelay);
+                        lrm.admitJoinableContexts();
+                        return false;
                     }
-                    LockStepExecution.proceed(
-                            lockedResources,
-                            getContext(),
-                            step.toString(),
-                            step.variable,
-                            entry,
-                            step.shareId,
-                            step.onReleaseDelay,
-                            step.onCancelDelay);
-                    lrm.admitJoinableContexts();
-                    return false;
                 }
-                // determine if there are enough resources available to proceed
-                LinkedHashMap<LockableResource, LockMode> availableWithAccess =
-                        lrm.getAvailableResourcesWithAccess(resourceHolderList, logger, resourceSelectStrategy);
-                if (availableWithAccess == null || availableWithAccess.isEmpty()) {
-                    LOGGER.fine("No available resources: " + availableWithAccess);
-                    return onLockFailed(logger, resourceHolderList);
-                }
-
-                // The plain hold records its block too, so a nested lock(shareId: ...) of this build can join it.
-                if (!lrm.lock(availableWithAccess, run, step.reason, null, entry)) {
-                    // this here is very defensive code, and you will probably never hit it. (hopefully)
-                    LOGGER.warning("Internal program error: Can not lock resources: " + availableWithAccess.keySet());
-                    return onLockFailed(logger, resourceHolderList);
-                }
-
-                // since LockableResource contains transient variables, they cannot be correctly serialized
-                // hence we use their unique resource names and properties
-                for (LockableResource resource : availableWithAccess.keySet()) {
-                    lockedResources.put(resource.getName(), resource.getProperties());
-                }
+            } else {
                 LockStepExecution.proceed(
                         lockedResources,
                         getContext(),
                         step.toString(),
                         step.variable,
-                        entry,
-                        step.shareId,
+                        null,
+                        null,
                         step.onReleaseDelay,
                         step.onCancelDelay);
-                lrm.admitJoinableContexts();
                 return false;
             }
-
-            LockStepExecution.proceed(
-                    lockedResources,
-                    getContext(),
-                    step.toString(),
-                    step.variable,
-                    null,
-                    null,
-                    step.onReleaseDelay,
-                    step.onCancelDelay);
         }
 
-        return false;
+        // Interrupt holding builds outside LockableResourcesManager.syncResources to avoid blocking under the lock.
+        if (!buildsToAbort.isEmpty()) {
+            lrm.interruptBuildsForAbortPrevious(buildsToAbort, run, step.toString(), logger);
+        }
+        return skipped;
     }
 
     // ---------------------------------------------------------------------------
@@ -323,7 +333,11 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
      * @return the value {@link #start()} should return: {@code true} when {@code skipIfLocked} already completed
      *     the step, so Pipeline closes the block right away, and {@code false} when the request was queued
      */
-    private boolean onLockFailed(PrintStream logger, List<LockableResourcesStruct> resourceHolderList) {
+    private boolean onLockFailed(
+            PrintStream logger,
+            List<LockableResourcesStruct> resourceHolderList,
+            Run<?, ?> currentBuild,
+            List<Run<?, ?>> buildsToAbort) {
 
         if (step.skipIfLocked) {
             this.printBlockCause(logger, resourceHolderList);
@@ -333,13 +347,16 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
             return true;
         } else {
             this.printBlockCause(logger, resourceHolderList);
+            LockableResourcesManager lrm = LockableResourcesManager.get();
+            if (step.isAbortPrevious()) {
+                buildsToAbort.addAll(lrm.collectHoldingBuilds(resourceHolderList, currentBuild));
+            }
             String waitMsg = "[" + step + "] is not free, waiting for execution ...";
             if (step.timeoutForAllocateResource > 0) {
                 waitMsg += " (timeout: " + step.timeoutForAllocateResource + " "
                         + step.timeoutUnit.toLowerCase(java.util.Locale.ENGLISH) + ")";
             }
             LockableResourcesManager.printLogs(waitMsg, Level.FINE, LOGGER, logger);
-            LockableResourcesManager lrm = LockableResourcesManager.get();
             lrm.queueContext(
                     getContext(),
                     resourceHolderList,
