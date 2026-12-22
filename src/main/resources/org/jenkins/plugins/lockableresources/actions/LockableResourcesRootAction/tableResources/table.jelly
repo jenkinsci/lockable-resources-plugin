@@ -57,6 +57,7 @@ THE SOFTWARE.
               data-resource-description="${resource.description != null ? resource.description : ''}"
               data-resource-labels="${resource.labels != null ? resource.labels : ''}"
               data-resource-group="${resource.group}"
+              data-resource-executors="${resource.executors}"
               data-resource-status="${resource.reservedBy != null ? 'reserved' : (resource.locked ? 'locked' : (resource.queued ? 'queued' : (resource.disabled ? 'disabled' : 'free')))}"
               data-resource-owner="${resource.reservedBy != null ? resource.reservedBy : (resource.buildName != null ? resource.buildName : '')}">
             <!-- Checkbox -->
@@ -74,6 +75,9 @@ THE SOFTWARE.
                 <a class="jenkins-table__link lr-resource-link" href="resource/${it.encodePathSegment(resource.name)}/"><strong>${resource.name}</strong></a>
                 <j:if test="${resource.ephemeral}">
                   <span class="lr-static-label">${%resources.ephemeral}</span>
+                </j:if>
+                <j:if test="${resource.executors gt 1}">
+                  <span class="lr-static-label lr-executors-label">${%resources.executors(resource.executors)}</span>
                 </j:if>
                 <div class="lr-resource-header__spacer"></div>
                 <l:hasPermission permission="${it.RESERVE}">

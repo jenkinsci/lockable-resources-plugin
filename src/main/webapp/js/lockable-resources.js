@@ -64,7 +64,22 @@ function collectProperties(content) {
   return properties;
 }
 
-function openResourceDialog(content, title, submitLabel, onSubmit, focusField) {
+// Checks the executor count before the dialog is sent. Shows the inline error and returns false for a
+// value the browser could not parse, a value that is not a whole number of at least 1, or an empty
+// value when allowEmpty is false (the editor must not reset a count to the default).
+function checkExecutorsInput(content, allowEmpty) {
+  const input = content.querySelector("input[name='executors']");
+  if (!input) return true;
+  const error = content.querySelector(".lr-executors-error");
+  const value = input.value.trim();
+  const bad = input.validity.badInput
+    || (value === "" ? !allowEmpty : !/^[1-9][0-9]*$/.test(value));
+  if (error) error.hidden = !bad;
+  if (bad) input.focus();
+  return !bad;
+}
+
+function openResourceDialog(content, title, submitLabel, onSubmit, focusField, validate) {
   // Wire up "Add Property" button
   const container = content.querySelector(".lr-properties-container");
   content.querySelector(".lr-add-property-btn").addEventListener("click", function () {
@@ -87,6 +102,7 @@ function openResourceDialog(content, title, submitLabel, onSubmit, focusField) {
     content.appendChild(footer);
 
     submitBtn.addEventListener("click", function () {
+      if (validate && !validate()) return;
       dlg.dispatchEvent(new Event("cancel"));
       onSubmit();
     });
@@ -106,6 +122,7 @@ function showAddResourceDialog() {
     if (!name) { content.querySelector("input[name='name']").focus(); return; }
     const body = { name: name };
     body.group = content.querySelector("input[name='group']").value.trim();
+    body.executors = content.querySelector("input[name='executors']").value.trim();
     const desc = content.querySelector("input[name='description']").value.trim();
     const lbl = content.querySelector("input[name='labels']").value.trim();
     const props = collectProperties(content);
@@ -120,7 +137,9 @@ function showAddResourceDialog() {
     }).then(function (rsp) {
       showResponse(rsp, i18n("add-resource-on-success", name), i18n("add-resource-on-fail"));
     });
-  }, "name");
+  }, "name", function () {
+    return checkExecutorsInput(content, true);
+  });
 }
 
 // The element holding a resource's data-resource-* attributes: a table row on the main
@@ -148,6 +167,7 @@ function resourceConfig(holder) {
     description: holder.getAttribute("data-resource-description") || "",
     labels: holder.getAttribute("data-resource-labels") || "",
     group: holder.getAttribute("data-resource-group") || "common",
+    executors: holder.getAttribute("data-resource-executors") || "1",
     properties: properties,
   };
 }
@@ -164,6 +184,7 @@ function editResource(resourceName, current, baseUrl) {
   content.querySelector("input[name='description']").value = current.description;
   content.querySelector("input[name='labels']").value = current.labels;
   content.querySelector("input[name='group']").value = current.group;
+  content.querySelector("input[name='executors']").value = current.executors;
 
   const container = content.querySelector(".lr-properties-container");
   current.properties.forEach(function (prop) {
@@ -176,6 +197,7 @@ function editResource(resourceName, current, baseUrl) {
       description: content.querySelector("input[name='description']").value.trim(),
       labels: content.querySelector("input[name='labels']").value.trim(),
       group: content.querySelector("input[name='group']").value.trim(),
+      executors: content.querySelector("input[name='executors']").value.trim(),
       properties: collectProperties(content)
     };
 
@@ -186,7 +208,9 @@ function editResource(resourceName, current, baseUrl) {
     }).then(function (rsp) {
       showResponse(rsp, i18n("edit-resource-on-success", resourceName), i18n("edit-resource-on-fail", resourceName));
     });
-  }, "description");
+  }, "description", function () {
+    return checkExecutorsInput(content, false);
+  });
 }
 
 function deleteResource(resourceName, baseUrl) {

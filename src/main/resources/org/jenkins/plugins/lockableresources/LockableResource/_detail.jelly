@@ -14,7 +14,8 @@
        data-resource-name="${it.name}"
        data-resource-description="${it.description != null ? it.description : ''}"
        data-resource-labels="${it.labels != null ? it.labels : ''}"
-       data-resource-group="${it.group}">
+       data-resource-group="${it.group}"
+       data-resource-executors="${it.executors}">
 
     <a class="lr-resource-detail__back" href="${baseUrl}">
       <l:icon src="symbol-arrow-back-outline plugin-ionicons-api" />
@@ -127,6 +128,9 @@
       <dl class="lr-resource-detail__list">
         <dt>${%field.group}</dt>
         <dd>${it.group}</dd>
+
+        <dt>${%field.executors}</dt>
+        <dd>${it.executors}</dd>
 
         <dt>${%field.description}</dt>
         <dd>

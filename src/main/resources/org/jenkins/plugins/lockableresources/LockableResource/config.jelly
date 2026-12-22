@@ -23,6 +23,9 @@
   <f:entry title="${%entry.group.title}" field="group">
     <f:textbox/>
   </f:entry>
+  <f:entry title="${%entry.executors.title}" field="executors">
+    <f:number min="1" step="1" default="1" clazz="positive-number-required" checkMethod="post"/>
+  </f:entry>
   <!-- Not editable here yet, but kept so that saving this form does not enable a disabled resource -->
   <f:invisibleEntry>
     <f:textbox field="disabledCause"/>

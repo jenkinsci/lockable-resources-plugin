@@ -22,6 +22,7 @@ import hudson.model.Run;
 import hudson.model.User;
 import hudson.model.labels.LabelAtom;
 import hudson.tasks.Mailer.UserProperty;
+import hudson.util.FormValidation;
 import java.io.Serializable;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
@@ -53,8 +54,10 @@ import org.kohsuke.accmod.Restricted;
 import org.kohsuke.accmod.restrictions.NoExternalUse;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.DataBoundSetter;
+import org.kohsuke.stapler.QueryParameter;
 import org.kohsuke.stapler.export.Exported;
 import org.kohsuke.stapler.export.ExportedBean;
+import org.kohsuke.stapler.interceptor.RequirePOST;
 
 @ExportedBean(defaultVisibility = 999)
 // Lets Stapler route /lockable-resources/resource/NAME/ (LockableResourcesRootAction.getResource) to the detail
@@ -146,6 +149,16 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
      * becomes ephemeral and will disappear when freed.
      */
     private boolean ephemeral;
+
+    /**
+     * How many lock requests may hold this resource at the same time, like the executors of a node.
+     * {@code null} stands for the default of one, so the configuration of a resource that keeps the
+     * default stays as it was before this field existed.
+     *
+     * <p>For now the count is informational: lock allocation does not use it yet, and a lock still
+     * takes the whole resource.
+     */
+    private Integer executors;
 
     private List<LockableResourceProperty> properties = new ArrayList<>();
 
@@ -296,6 +309,9 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
         if (shareHolders == null) { // added with shareId; absent in older XML
             shareHolders = new LinkedHashSet<>();
         }
+        if (executors != null && executors <= 1) { // hand edited XML: one executor is the default
+            executors = null;
+        }
         this.repairLabels();
         return this;
     }
@@ -419,6 +435,38 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
     @Exported
     public boolean isEphemeral() {
         return ephemeral;
+    }
+
+    /**
+     * Number of executors of this resource: how many lock requests may hold it at the same time. A
+     * resource has one executor unless configured otherwise.
+     *
+     * <p>For now the count is informational: lock allocation does not use it yet, and a lock still
+     * takes the whole resource.
+     *
+     * @since TODO
+     */
+    @Exported
+    public int getExecutors() {
+        return executors == null ? 1 : executors;
+    }
+
+    /**
+     * Sets the number of executors of this resource.
+     *
+     * <p>For now the count is informational: lock allocation does not use it yet, and a lock still
+     * takes the whole resource.
+     *
+     * @param executors at least one
+     * @throws IllegalArgumentException when {@code executors} is less than one
+     * @since TODO
+     */
+    @DataBoundSetter
+    public void setExecutors(int executors) {
+        if (executors < 1) {
+            throw new IllegalArgumentException(Messages.error_invalidExecutors(name, executors));
+        }
+        this.executors = executors == 1 ? null : executors;
     }
 
     /**
@@ -1484,6 +1532,12 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
         @Override
         public String getDisplayName() {
             return Messages.LockableResource_displayName();
+        }
+
+        @Restricted(NoExternalUse.class)
+        @RequirePOST
+        public FormValidation doCheckExecutors(@QueryParameter String value) {
+            return FormValidation.validatePositiveInteger(value);
         }
     }
 }

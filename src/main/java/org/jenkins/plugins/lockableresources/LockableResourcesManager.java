@@ -578,6 +578,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                     locked.setLabelsFromString(r.getLabelsAsString());
                     locked.setGroup(r.getGroup());
                     locked.setEphemeral(false);
+                    locked.setExecutors(r.getExecutors());
                     locked.setNote(r.getNote());
                     if (r.isDisabledCauseConfigured()) {
                         // otherwise keep the runtime cause, see below
@@ -595,6 +596,8 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 r.setLabelsFromString("");
                 r.setNote("");
                 r.setEphemeral(true);
+                // an ephemeral resource has the default of one executor, like a new one
+                r.setExecutors(1);
                 mergedResources.add(r);
             }
 
