@@ -1,0 +1,23 @@
+<div>
+  <p>
+    Controls what happens to a resource that this step creates because it locks a name that does not exist
+    (an ephemeral resource, see <em>Allow ephemeral resources</em> in the system configuration). This applies
+    to <code>resource</code>, to <code>extra</code> resources and to <code>candidates</code> without a
+    <code>quantity</code>.
+  </p>
+  <ul>
+    <li><b>Unchecked (default):</b> The resource is ephemeral. It is removed when no build uses it anymore.</li>
+    <li><b>Checked:</b> The resource is created as a regular resource. It stays after the block releases it,
+        like a resource that was added by hand.</li>
+  </ul>
+  <p>
+    The resource is also kept when <em>Keep resources created by a build after they are released</em> is
+    enabled in the system configuration. Resources that already exist are not changed, and nothing is created
+    when ephemeral resources are not allowed.
+  </p>
+  <p>
+    The resource is created when the step asks for it, so it stays even if the build is aborted while it
+    waits. A name that changes with every build, like <code>deploy-${BUILD_NUMBER}</code>, leaves one
+    resource per build behind.
+  </p>
+</div>

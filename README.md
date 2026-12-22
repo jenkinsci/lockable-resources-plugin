@@ -81,6 +81,50 @@ Groups prevent accidental selection, not unauthorized access; folder scoping is
 not implemented. See [resource groups](src/doc/examples/resource-groups.md) for
 configuration, selection rules, migration, and examples.
 
+### Keep resources that a build creates
+
+By default, a resource that a build creates because it asks for a name that does
+not exist is ephemeral: it is removed when no build uses it anymore. You can keep
+such a resource instead: it is then created as a regular resource and stays
+after the build releases it. Choose this per `lock` step, per freestyle job, or
+for all of them.
+
+In a Pipeline, set `keepResource: true` on the `lock` step. It applies to the
+resources that this step creates: `resource`, `extra` resources, and
+`candidates` without a `quantity`.
+
+```groovy
+lock(resource: 'staging-db', keepResource: true) {
+  echo 'staging-db stays after this block'
+}
+```
+
+In a freestyle job, check **Keep resources this job creates after they are
+released** under **This build requires lockable resources**.
+
+To keep the resources of every `lock` step and every freestyle job, enable
+**Keep resources created by a build after they are released** under
+**Manage Jenkins > System > Lockable Resources Manager**. A resource is kept when
+the step or the job asks for it, or when this option is enabled.
+Configuration as Code uses:
+
+```yaml
+unclassified:
+  lockableResourcesManager:
+    keepEphemeralResources: true
+```
+
+Resources that already exist are not changed, and nothing is created when
+ephemeral resources are not allowed. Things to know before you keep resources:
+
+- The resource is created when the build asks for it, so it stays even if the
+  build is aborted while it waits.
+- A name that changes with every build, like `lock("deploy-${BUILD_NUMBER}")`,
+  leaves one resource per build behind.
+- A kept resource is a declared resource. When Configuration as Code sets
+  `declaredResources`, it replaces the whole list, so a kept resource that is not
+  in the YAML file is removed. Add the resources you want to keep to the file.
+
 ### Using a resource in a freestyle job
 
 When configuring the job, select **This build requires lockable resources**.
@@ -90,6 +134,8 @@ As with the `lock` step in a Pipeline, a resource name that isn't defined yet
 is created as an ephemeral resource when the build needs it, and removed again
 when no build uses it anymore. The job configuration page shows a warning for
 such a name.
+To keep such resources, see
+[Keep resources that a build creates](#keep-resources-that-a-build-creates).
 
 For a complete example using a build parameter to select a resource by name or
 label, see [Use build parameters in a Freestyle resource-selection script](src/doc/examples/groovy-script-build-parameters.md).
@@ -100,6 +146,7 @@ When the `lock` step is used in a Pipeline, if the resource to be locked isn't
 already defined in the Jenkins global configuration, an ephemeral resource is
 used: These resources only exist as long as any running build is referencing
 them.
+To keep them, see [Keep resources that a build creates](#keep-resources-that-a-build-creates).
 
 Examples:
 
@@ -214,7 +261,10 @@ preferences, not guarantees of a uniformly random complete assignment.
 
 - Without `quantity`, all listed resources are locked, like a list of named
   resources. A missing one is created as an ephemeral resource if ephemeral
-  resources are allowed, and is skipped with a line in the build log otherwise.
+  resources are allowed (kept after the build when the step sets
+  [keepResource](#keep-resources-that-a-build-creates) or
+  [keepEphemeralResources](#keep-resources-that-a-build-creates) is enabled), and
+  is skipped with a line in the build log otherwise.
   If none of the listed resources exist then, the step fails. In a group other
   than `common` every listed resource must exist, as for `resource`.
 - With `quantity`, only resources that exist are used. They are tried in list

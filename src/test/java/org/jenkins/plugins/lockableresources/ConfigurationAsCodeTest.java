@@ -27,6 +27,7 @@ import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 import org.jenkinsci.plugins.workflow.test.steps.SemaphoreStep;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.jvnet.hudson.test.Issue;
 
 @WithJenkinsConfiguredWithCode
 class ConfigurationAsCodeTest {
@@ -74,6 +75,7 @@ class ConfigurationAsCodeTest {
         LockableResourcesManager LRM = LockableResourcesManager.get();
         assertTrue(LRM.isAllowEmptyOrNullValues());
         assertTrue(LRM.isAllowEphemeralResources());
+        assertFalse(LRM.isKeepEphemeralResources());
         assertFalse(LRM.isRequireDistinctResources());
         assertFalse(LRM.isFailFastOnInsufficientResources());
 
@@ -143,6 +145,15 @@ class ConfigurationAsCodeTest {
 
         List<LockableResource> declaredResources = LRM.getDeclaredResources();
         assertEquals(1, declaredResources.size());
+    }
+
+    @Test
+    @Issue("381")
+    @ConfiguredWithCode("configuration-as-code-keep-ephemeral.yml")
+    void should_support_keep_ephemeral_resources_via_casc(JenkinsConfiguredWithCodeRule r) {
+        LockableResourcesManager LRM = LockableResourcesManager.get();
+        assertTrue(LRM.isAllowEphemeralResources());
+        assertTrue(LRM.isKeepEphemeralResources());
     }
 
     @Test

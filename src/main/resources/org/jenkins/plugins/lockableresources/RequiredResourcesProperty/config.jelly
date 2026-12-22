@@ -19,7 +19,11 @@
         <f:textbox/>
       </f:entry>
       <f:entry title="${%entry.resourceNames.title}" field="resourceNames">
-        <f:textbox autoCompleteDelimChar=" "/>
+        <!-- also send keepResource, which doCheckResourceNames reads from the request -->
+        <j:set var="resourceNamesCheck" value="${descriptor.getCheckMethod('resourceNames')}"/>
+        <f:textbox autoCompleteDelimChar=" "
+          checkUrl="${resourceNamesCheck.toStemUrl()}"
+          checkDependsOn="${resourceNamesCheck.dependsOn} keepResource"/>
       </f:entry>
       <f:entry title="${%entry.labelName.title}" field="labelName">
         <f:textbox autoCompleteDelimChar=" "/>
@@ -39,6 +43,9 @@
       </f:entry>
       <f:entry title="${%entry.lockTimeoutUnit.title}" field="lockTimeoutUnit">
         <f:select/>
+      </f:entry>
+      <f:entry field="keepResource">
+        <f:checkbox title="${%entry.keepResource.title}"/>
       </f:entry>
     </f:nested>
   </f:optionalBlock>

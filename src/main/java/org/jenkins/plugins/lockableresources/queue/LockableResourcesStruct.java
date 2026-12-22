@@ -70,6 +70,22 @@ public class LockableResourcesStruct implements Serializable {
         this.group = LockableResource.normalizeGroup(group);
     }
 
+    /**
+     * Whether a missing resource that this request creates is kept after it is released, see
+     * {@link LockableResourcesManager#shouldKeep(boolean)}.
+     */
+    private boolean keepResource;
+
+    @Restricted(NoExternalUse.class)
+    public boolean isKeepResource() {
+        return keepResource;
+    }
+
+    @Restricted(NoExternalUse.class)
+    public void setKeepResource(boolean keepResource) {
+        this.keepResource = keepResource;
+    }
+
     public String requiredVar;
     public String requiredNumber;
     public long queuedAt = 0;
@@ -106,7 +122,8 @@ public class LockableResourcesStruct implements Serializable {
         for (String name : names) {
             lrm.validateGroup(name, null, group);
         }
-        this.required = lrm.fromNames(names, /*create un-existent resources */ true);
+        keepResource = property.isKeepResource();
+        this.required = lrm.fromNames(names, /*create un-existent resources */ true, keepResource);
 
         label = env.expand(property.getLabelName());
         if (label == null) label = "";

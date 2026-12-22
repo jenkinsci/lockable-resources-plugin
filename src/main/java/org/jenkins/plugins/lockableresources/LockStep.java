@@ -151,6 +151,14 @@ public class LockStep extends Step implements Serializable {
     @SuppressFBWarnings(value = "PA_PUBLIC_PRIMITIVE_ATTRIBUTE", justification = "Preserve API compatibility.")
     public long onCancelDelay = 0;
 
+    /**
+     * When true, a resource that this step creates because it locks a name that does not exist is a
+     * regular resource and stays after the block releases it. When false (default) it is ephemeral, unless
+     * the global {@link LockableResourcesManager#isKeepEphemeralResources()} option is enabled.
+     */
+    @SuppressFBWarnings(value = "PA_PUBLIC_PRIMITIVE_ATTRIBUTE", justification = "Same style as the other fields.")
+    public boolean keepResource = false;
+
     // it should be LockStep() - without params. But keeping this for backward compatibility
     // so `lock('resource1')` still works and `lock(label: 'label1', quantity: 3)` works too (resource
     // is not required)
@@ -294,6 +302,15 @@ public class LockStep extends Step implements Serializable {
     @DataBoundSetter
     public void setOnCancelDelay(long onCancelDelay) {
         this.onCancelDelay = Math.max(0, onCancelDelay);
+    }
+
+    public boolean isKeepResource() {
+        return keepResource;
+    }
+
+    @DataBoundSetter
+    public void setKeepResource(boolean keepResource) {
+        this.keepResource = keepResource;
     }
 
     @Extension
@@ -453,6 +470,9 @@ public class LockStep extends Step implements Serializable {
             }
             if (LockMode.parse(this.access) == LockMode.READ) {
                 ret += ", Access: READ";
+            }
+            if (this.keepResource) {
+                ret += ", Keep resource: true";
             }
             return ret;
         } else {
