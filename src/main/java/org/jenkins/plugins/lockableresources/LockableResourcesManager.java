@@ -19,6 +19,8 @@ import hudson.init.InitMilestone;
 import hudson.init.Terminator;
 import hudson.model.Cause;
 import hudson.model.Descriptor;
+import hudson.model.Executor;
+import hudson.model.Result;
 import hudson.model.Run;
 import hudson.model.listeners.SaveableListener;
 import hudson.util.FormValidation;
@@ -48,6 +50,7 @@ import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
+import jenkins.model.CauseOfInterruption;
 import jenkins.model.GlobalConfiguration;
 import jenkins.model.Jenkins;
 import jenkins.util.SystemProperties;
@@ -62,6 +65,8 @@ import org.jenkins.plugins.lockableresources.remote.RemoteResolver;
 import org.jenkins.plugins.lockableresources.util.Constants;
 import org.jenkinsci.Symbol;
 import org.jenkinsci.plugins.scriptsecurity.sandbox.groovy.SecureGroovyScript;
+import org.jenkinsci.plugins.workflow.flow.FlowExecution;
+import org.jenkinsci.plugins.workflow.flow.FlowExecutionOwner;
 import org.jenkinsci.plugins.workflow.steps.StepContext;
 import org.kohsuke.accmod.Restricted;
 import org.kohsuke.accmod.restrictions.NoExternalUse;
@@ -3650,6 +3655,169 @@ public class LockableResourcesManager extends GlobalConfiguration {
             if (deadline > 0 && (nextTimeoutDeadline == 0 || deadline < nextTimeoutDeadline)) {
                 scheduleTimeoutAt(deadline);
             }
+        }
+    }
+
+    // ---------------------------------------------------------------------------
+    /**
+     * Collects distinct builds currently holding any resource matching {@code requiredResourcesList},
+     * excluding {@code currentBuild} and skipping manually reserved resources with no holding build.
+     * Callers should trigger interruption outside {@link #syncResources}.
+     */
+    @NonNull
+    @Restricted(NoExternalUse.class)
+    public List<Run<?, ?>> collectHoldingBuilds(
+            @NonNull List<LockableResourcesStruct> requiredResourcesList, @CheckForNull Run<?, ?> currentBuild) {
+        Map<String, Run<?, ?>> buildsById = new LinkedHashMap<>();
+        String currentBuildId = currentBuild != null ? currentBuild.getExternalizableId() : null;
+        synchronized (syncResources) {
+            for (LockableResourcesStruct requirement : requiredResourcesList) {
+                if (requirement == null) {
+                    continue;
+                }
+                Predicate<LockableResource> groupFilter =
+                        r -> requirement.getGroup().equals(r.getGroup());
+                List<LockableResource> matching = new ArrayList<>();
+                final List<String> candidateNames = requirement.getCandidates();
+                if (candidateNames != null) {
+                    for (String name : candidateNames) {
+                        LockableResource r = fromName(name);
+                        if (r != null && groupFilter.test(r)) {
+                            matching.add(r);
+                        }
+                    }
+                } else if (requirement.isGroupOnly()) {
+                    for (LockableResource r : this.resources) {
+                        if (r != null && groupFilter.test(r)) {
+                            matching.add(r);
+                        }
+                    }
+                } else if (requirement.label != null && !requirement.label.isBlank()) {
+                    for (LockableResource r : _getResourcesWithLabel(requirement.label, this.resources)) {
+                        if (groupFilter.test(r)) {
+                            matching.add(r);
+                        }
+                    }
+                } else if (requirement.required != null) {
+                    for (String name : getResourcesNames(requirement.required)) {
+                        LockableResource r = fromName(name);
+                        if (r != null && groupFilter.test(r)) {
+                            matching.add(r);
+                        }
+                    }
+                }
+
+                for (LockableResource resource : matching) {
+                    // Skip manually reserved resources (no holding build) and unlocked resources.
+                    if (resource == null || !resource.isLocked()) {
+                        continue;
+                    }
+                    Run<?, ?> primary = resource.getBuild();
+                    if (primary != null) {
+                        String primaryId = primary.getExternalizableId();
+                        if (!primaryId.equals(currentBuildId)) {
+                            buildsById.putIfAbsent(primaryId, primary);
+                        }
+                    }
+                    for (String holderId : resource.getShareHolderBuilds()) {
+                        if (holderId != null && !holderId.equals(currentBuildId) && !buildsById.containsKey(holderId)) {
+                            Run<?, ?> holder = Run.fromExternalizableId(holderId);
+                            if (holder != null) {
+                                buildsById.put(holderId, holder);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(buildsById.values());
+    }
+
+    /**
+     * Cleanly interrupts holding builds with {@link Result#ABORTED} and a descriptive
+     * {@link CauseOfInterruption} so they can execute cleanup and release their locks normally.
+     * Must NOT be called while holding {@link #syncResources}.
+     */
+    @Restricted(NoExternalUse.class)
+    public void interruptBuildsForAbortPrevious(
+            @NonNull Collection<? extends Run<?, ?>> buildsToAbort,
+            @CheckForNull Run<?, ?> requestingBuild,
+            @NonNull String resourceDescription,
+            @Nullable PrintStream logger) {
+        if (buildsToAbort.isEmpty()) {
+            return;
+        }
+        String requesterName = requestingBuild != null ? requestingBuild.getFullDisplayName() : "another build";
+        CauseOfInterruption cause = new AbortPreviousCauseOfInterruption(requesterName, resourceDescription);
+        for (Run<?, ?> target : buildsToAbort) {
+            if (target == null) {
+                continue;
+            }
+            printLogs(
+                    "Requesting abort of " + target.getFullDisplayName() + " holding lock [" + resourceDescription
+                            + "] (abortPrevious: true).",
+                    logger,
+                    Level.INFO);
+            Executor executor = target.getExecutor();
+            if (executor == null) {
+                executor = target.getOneOffExecutor();
+            }
+            if (executor != null) {
+                executor.interrupt(Result.ABORTED, cause);
+            } else if (target instanceof FlowExecutionOwner.Executable) {
+                FlowExecutionOwner owner = ((FlowExecutionOwner.Executable) target).asFlowExecutionOwner();
+                if (owner != null) {
+                    FlowExecution execution = owner.getOrNull();
+                    if (execution != null) {
+                        try {
+                            execution.interrupt(Result.ABORTED, cause);
+                        } catch (IOException e) {
+                            LOGGER.log(
+                                    Level.WARNING,
+                                    "Failed to interrupt flow execution for " + target.getFullDisplayName()
+                                            + " holding lock [" + resourceDescription + "]",
+                                    e);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            LOGGER.log(
+                                    Level.WARNING,
+                                    "Interrupted while aborting flow execution for " + target.getFullDisplayName()
+                                            + " holding lock [" + resourceDescription + "]",
+                                    e);
+                        }
+                        continue;
+                    }
+                }
+                LOGGER.log(
+                        Level.FINE,
+                        "Cannot abort {0} holding lock [{1}]: no active executor or flow execution found.",
+                        new Object[] {target.getFullDisplayName(), resourceDescription});
+            } else {
+                LOGGER.log(Level.FINE, "Cannot abort {0} holding lock [{1}]: no active executor found.", new Object[] {
+                    target.getFullDisplayName(), resourceDescription
+                });
+            }
+        }
+    }
+
+    /** Cause recorded when a build is aborted because another build requested the same lock with {@code abortPrevious: true}. */
+    public static final class AbortPreviousCauseOfInterruption extends CauseOfInterruption {
+
+        private static final long serialVersionUID = 1L;
+
+        private final String requestingBuildDisplayName;
+        private final String resourceDescription;
+
+        public AbortPreviousCauseOfInterruption(
+                @NonNull String requestingBuildDisplayName, @NonNull String resourceDescription) {
+            this.requestingBuildDisplayName = requestingBuildDisplayName;
+            this.resourceDescription = resourceDescription;
+        }
+
+        @Override
+        public String getShortDescription() {
+            return "Aborted because " + requestingBuildDisplayName + " requested lock [" + resourceDescription
+                    + "] with abortPrevious: true";
         }
     }
 

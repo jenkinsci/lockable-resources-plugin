@@ -1,0 +1,16 @@
+<div>
+  <p>
+    When checked, if the requested resource(s) or label cannot be acquired immediately because
+    another build currently holds them, this step requests interruption of the holding build(s)
+    with result <code>ABORTED</code>.
+  </p>
+  <p>
+    The lock is not stolen or forcibly cleared: the aborted build can finish its cleanup
+    (for example <code>finally</code> or <code>post { aborted }</code>) and release the lock
+    normally while this build waits in the queue to acquire it.
+  </p>
+  <p>
+    Manually reserved resources (with no holding build) are ignored. Defaults to
+    <code>false</code>.
+  </p>
+</div>
