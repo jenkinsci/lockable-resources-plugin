@@ -82,6 +82,12 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
      */
     private String lockTimeoutUnit = "MINUTES";
 
+    /**
+     * Access mode in which the resource(s) are locked: {@code WRITE} (default, exclusive) or
+     * {@code READ} (shared).
+     */
+    private String access = LockMode.WRITE.name();
+
     @DataBoundConstructor
     public RequiredResourcesProperty(
             String resourceNames,
@@ -147,6 +153,7 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
                                     labelName.substring(LockableResource.GROOVY_LABEL_MARKER.length()), false, null)
                             .configuring(ApprovalContext.create()));
             migrated.setGroup(group);
+            migrated.setAccess(access);
             return migrated;
         }
 
@@ -206,6 +213,15 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
     @DataBoundSetter
     public void setLockTimeoutUnit(String lockTimeoutUnit) {
         this.lockTimeoutUnit = lockTimeoutUnit;
+    }
+
+    public String getAccess() {
+        return LockMode.parse(access).name();
+    }
+
+    @DataBoundSetter
+    public void setAccess(String access) {
+        this.access = LockMode.parse(access).name();
     }
 
     @Extension
@@ -432,6 +448,29 @@ public class RequiredResourcesProperty extends JobProperty<Job<?, ?>> {
             items.add("Minutes", "MINUTES");
             items.add("Hours", "HOURS");
             return items;
+        }
+
+        @RequirePOST
+        public ListBoxModel doFillAccessItems(@AncestorInPath Item item) {
+            checkPermission(item);
+            ListBoxModel items = new ListBoxModel();
+            for (LockMode mode : LockMode.values()) {
+                items.add(mode.getDisplayName(), mode.name());
+            }
+            return items;
+        }
+
+        @RequirePOST
+        public FormValidation doCheckAccess(@QueryParameter String value, @AncestorInPath Item item) {
+            checkPermission(item);
+            if (value != null && !value.trim().isEmpty()) {
+                try {
+                    LockMode.parse(value);
+                } catch (IllegalArgumentException e) {
+                    return FormValidation.error(e.getMessage());
+                }
+            }
+            return FormValidation.ok();
         }
     }
 }

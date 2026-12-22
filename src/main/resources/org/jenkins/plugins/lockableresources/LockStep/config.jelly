@@ -31,6 +31,9 @@
   <f:entry title="${%entry.resourceSelectStrategy.title}" field="resourceSelectStrategy">
     <f:select/>
   </f:entry>
+  <f:entry title="${%entry.access.title}" field="access">
+    <f:select/>
+  </f:entry>
   <f:entry title="${%entry.priority.title}" field="priority">
     <f:number/>
   </f:entry>

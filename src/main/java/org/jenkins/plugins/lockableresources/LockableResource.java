@@ -178,6 +178,14 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
     private LinkedHashSet<String> shareHolders = new LinkedHashSet<>();
 
     /**
+     * Access mode of the current hold ({@link LockMode#WRITE} or {@link LockMode#READ}), or
+     * {@code null} when unlocked (or deserialized from an older version, which defaults to
+     * {@link LockMode#WRITE} while locked). Not configurable.
+     */
+    @CheckForNull
+    private LockMode access = null;
+
+    /**
      * Epoch millis when a delayed release (lock step onReleaseDelay / onCancelDelay) frees this
      * resource, or 0 when no delayed release is pending. While set, the resource stays locked by the
      * build that held it, even when that build has finished. Persisted, so the delay survives a restart.
@@ -744,6 +752,47 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
         return getBuild() != null || remoteLockedBy != null || isReleaseDelayed();
     }
 
+    /**
+     * Returns the current {@link LockMode} access level if this resource is locked, or {@code null}
+     * when unlocked. Legacy holds without an explicit mode default to {@link LockMode#WRITE}.
+     */
+    @CheckForNull
+    @Exported
+    public LockMode getAccess() {
+        if (!isLocked()) {
+            return null;
+        }
+        if (remoteLockedBy != null) {
+            return LockMode.WRITE;
+        }
+        return LockMode.defaultIfNull(access);
+    }
+
+    /** Returns {@code true} when this resource is currently held in {@link LockMode#WRITE} mode. */
+    @Exported
+    public boolean isWriteLocked() {
+        return isLocked() && getAccess() == LockMode.WRITE;
+    }
+
+    /** Returns {@code true} when this resource is currently held in {@link LockMode#READ} mode. */
+    @Exported
+    public boolean isReadLocked() {
+        return isLocked() && getAccess() == LockMode.READ;
+    }
+
+    /**
+     * Returns the number of distinct builds currently holding a {@link LockMode#READ} lock on this
+     * resource, or {@code 0} when not read-locked.
+     */
+    @Exported
+    public int getReadHolderCount() {
+        if (!isReadLocked()) {
+            return 0;
+        }
+        int count = getShareHolderBuilds().size();
+        return count > 0 ? count : 1;
+    }
+
     /** Return true when the lock is held only until its release delay is over. */
     @Exported
     public boolean isReleaseDelayed() {
@@ -909,6 +958,15 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
             return String.format("[%s] is locked by %s at %s", name, remoteHolder(record), remoteSince(record, format));
         }
         if (isLocked()) {
+            if (isReadLocked()) {
+                int count = getReadHolderCount();
+                if (count > 1) {
+                    return String.format(
+                            "[%s] is read-locked by %d builds (including %s) at %s",
+                            name, count, buildExternalizableId, timestamp);
+                }
+                return String.format("[%s] is read-locked by %s at %s", name, buildExternalizableId, timestamp);
+            }
             return String.format("[%s] is locked by %s at %s", name, buildExternalizableId, timestamp);
         }
         return null;
@@ -980,6 +1038,17 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
                         name, holder, format.format(new Date(releaseAt)));
             }
             if (lockBuild != null) {
+                if (isReadLocked()) {
+                    int count = getReadHolderCount();
+                    String holderText = lockBuild.getFullDisplayName() + " " + ModelHyperlinkNote.encodeTo(lockBuild);
+                    if (count > 1) {
+                        return String.format(
+                                "The resource [%s] is read-locked by %d builds (including %s) since %s.",
+                                name, count, holderText, timestamp);
+                    }
+                    return String.format(
+                            "The resource [%s] is read-locked by build %s since %s.", name, holderText, timestamp);
+                }
                 return String.format(
                         "The resource [%s] is locked by build %s since %s.",
                         name, lockBuild.getFullDisplayName() + " " + ModelHyperlinkNote.encodeTo(lockBuild), timestamp);
@@ -1030,6 +1099,9 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
         }
         // A new (or no) holder replaces any share of the previous hold.
         clearShare();
+        if (lockedBy != null) {
+            this.access = LockMode.WRITE;
+        }
         holderChanged(previousHolder, this.buildExternalizableId);
     }
 
@@ -1164,6 +1236,25 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
     }
 
     /**
+     * Acquires this resource in {@link LockMode#READ} mode for {@code build} under {@code entry}.
+     * If the resource is not yet locked, this build becomes the primary holder with
+     * {@link LockMode#READ}. If the resource is already read-locked, {@code entry} is added to the
+     * active holder set without disturbing the existing primary holder. Must be called under
+     * {@link LockableResourcesManager#syncResources}.
+     */
+    @Restricted(NoExternalUse.class)
+    public void acquireRead(@NonNull Run<?, ?> build, @NonNull String entry) {
+        if (!isLocked()) {
+            setBuild(build);
+            this.access = LockMode.READ;
+            this.shareHolders.add(entry);
+        } else {
+            this.access = LockMode.READ;
+            this.shareHolders.add(entry);
+        }
+    }
+
+    /**
      * Adds the entry of a lock block joining the current hold.
      *
      * @return {@code false} if the entry was already present
@@ -1225,10 +1316,11 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
         invalidateCaches();
     }
 
-    /** Clears the share id and all holder entries. */
+    /** Clears the share id, access mode, and all holder entries. */
     @Restricted(NoExternalUse.class)
     public void clearShare() {
         this.shareId = null;
+        this.access = null;
         this.shareHolders.clear();
     }
 

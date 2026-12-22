@@ -31,6 +31,9 @@
       <f:entry title="${%entry.resourceNumber.title}" field="resourceNumber">
         <f:textbox/>
       </f:entry>
+      <f:entry title="${%entry.access.title}" field="access">
+        <f:select/>
+      </f:entry>
       <f:entry title="${%entry.lockTimeout.title}" field="lockTimeout">
         <f:number default="0"/>
       </f:entry>
