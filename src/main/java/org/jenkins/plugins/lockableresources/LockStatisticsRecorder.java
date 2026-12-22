@@ -11,7 +11,6 @@ import java.util.Collection;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import jenkins.model.Jenkins;
-import org.jenkinsci.plugins.workflow.steps.StepContext;
 import org.kohsuke.accmod.Restricted;
 import org.kohsuke.accmod.restrictions.NoExternalUse;
 
@@ -24,8 +23,12 @@ public final class LockStatisticsRecorder {
 
     private final long countingSince;
     private final Map<String, Counters> counters = new ConcurrentHashMap<>();
-    /** When each queued lock step started to wait, removed when it gets its resources or leaves the queue. */
-    private final Map<StepContext, Long> waitingSince = new ConcurrentHashMap<>();
+    /**
+     * When each queued lock step started to wait, by queue entry id, removed when it gets its resources or
+     * leaves the queue. Keyed by id and not by step context: a context read back from disk at startup has
+     * no execution yet, and hashing it throws.
+     */
+    private final Map<String, Long> waitingSince = new ConcurrentHashMap<>();
 
     LockStatisticsRecorder(long countingSince) {
         this.countingSince = countingSince;
@@ -73,19 +76,19 @@ public final class LockStatisticsRecorder {
         }
     }
 
-    /** A lock step entered the queue. */
-    void startWaiting(@NonNull StepContext context, long now) {
-        waitingSince.putIfAbsent(context, now);
+    /** A lock step entered the queue, as the queue entry with this id. */
+    void startWaiting(@NonNull String queueId, long now) {
+        waitingSince.putIfAbsent(queueId, now);
     }
 
     /**
-     * A lock step left the queue, with or without its resources.
+     * The queue entry with this id left the queue, with or without its resources.
      *
      * @return when it started to wait, or null when that is not known (e.g. it was queued before a restart)
      */
     @CheckForNull
-    Long stopWaiting(@NonNull StepContext context) {
-        return waitingSince.remove(context);
+    Long stopWaiting(@NonNull String queueId) {
+        return waitingSince.remove(queueId);
     }
 
     /** Drops the counters of resources that no longer exist. */

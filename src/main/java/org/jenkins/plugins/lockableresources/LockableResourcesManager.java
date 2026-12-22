@@ -1728,7 +1728,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
         for (LockableResource r : requiredResourceForNextContext) {
             resourcesToLock.put(r.getName(), r.getProperties());
         }
-        Long waitingSince = statisticsRecorder.stopWaiting(nextContext.getContext());
+        Long waitingSince = statisticsRecorder.stopWaiting(nextContext.getId());
         if (waitingSince != null) {
             long waitMillis = System.currentTimeMillis() - waitingSince;
             for (LockableResource r : requiredResourceForNextContext) {
@@ -1857,7 +1857,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
         if (!toRemove.isEmpty()) {
             this.queuedContexts.removeAll(toRemove);
             for (QueuedContextStruct removed : toRemove) {
-                statisticsRecorder.stopWaiting(removed.getContext());
+                statisticsRecorder.stopWaiting(removed.getId());
             }
             save();
         }
@@ -3340,7 +3340,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
             }
 
             this.queuedContexts.add(queueIndex, newQueueItem);
-            statisticsRecorder.startWaiting(context, System.currentTimeMillis());
+            statisticsRecorder.startWaiting(newQueueItem.getId(), System.currentTimeMillis());
             DateFormat format = LockableResource.createTimestampFormat();
             String timestamp = format.format(new Date());
             printLogs(
@@ -3363,9 +3363,10 @@ public class LockableResourcesManager extends GlobalConfiguration {
     public boolean unqueueContext(StepContext context) {
         synchronized (syncResources) {
             for (Iterator<QueuedContextStruct> iter = this.queuedContexts.listIterator(); iter.hasNext(); ) {
-                if (iter.next().getContext() == context) {
+                QueuedContextStruct entry = iter.next();
+                if (entry.getContext() == context) {
                     iter.remove();
-                    statisticsRecorder.stopWaiting(context);
+                    statisticsRecorder.stopWaiting(entry.getId());
                     save();
                     return true;
                 }
