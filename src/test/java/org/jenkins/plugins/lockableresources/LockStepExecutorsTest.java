@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.util.List;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
@@ -34,10 +35,25 @@ class LockStepExecutorsTest extends LockStepTestBase {
         return LockableResourcesManager.get().fromName(name);
     }
 
-    private static WorkflowRun start(JenkinsRule j, String name, String script) throws Exception {
+    private static WorkflowJob job(JenkinsRule j, String name, String script) throws Exception {
         WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, name);
         p.setDefinition(new CpsFlowDefinition(script, true));
-        return p.scheduleBuild2(0).waitForStart();
+        return p;
+    }
+
+    private static WorkflowRun start(JenkinsRule j, String name, String script) throws Exception {
+        return job(j, name, script).scheduleBuild2(0).waitForStart();
+    }
+
+    /** Fails instead of hanging when a deadlock keeps {@code run} from ending. */
+    private static void waitForEnd(WorkflowRun run, int seconds) throws Exception {
+        long deadline = System.currentTimeMillis() + seconds * 1000L;
+        while (run.isBuilding()) {
+            if (System.currentTimeMillis() > deadline) {
+                fail(run.getExternalizableId() + " did not end within " + seconds + " seconds");
+            }
+            Thread.sleep(100);
+        }
     }
 
     @Test
@@ -314,6 +330,153 @@ class LockStepExecutorsTest extends LockStepTestBase {
         SemaphoreStep.success("c/1", null);
         j.assertBuildStatusSuccess(j.waitForCompletion(c));
         assertTrue(server.isFree());
+    }
+
+    @Test
+    void joinsWaitWhileAWholeLockWaits(JenkinsRule j) throws Exception {
+        declare(declare("server", 2, "servers"));
+
+        WorkflowRun x1 = start(j, "x1", "lock('server') { semaphore 'x1' }");
+        SemaphoreStep.waitForStart("x1/1", x1);
+        WorkflowRun whole = start(j, "whole", "lock(label: 'servers') { semaphore 'whole' }");
+        j.waitForMessage("waiting for execution", whole);
+
+        // a free executor is left, but the label lock asked first
+        WorkflowRun x2 = start(j, "x2", "lock('server') { semaphore 'x2' }");
+        j.waitForMessage("[server] cannot give 1 executor(s) now: an earlier request is waiting for it", x2);
+        LockableResource server = res("server");
+        assertEquals(1, server.getExecutorsInUse());
+
+        SemaphoreStep.success("x1/1", null);
+        SemaphoreStep.waitForStart("whole/1", whole);
+        assertFalse(server.isHeldByExecutors());
+        assertFalse(server.isShareHolderBuild(x2.getExternalizableId()));
+
+        SemaphoreStep.success("whole/1", null);
+        SemaphoreStep.waitForStart("x2/1", x2);
+        SemaphoreStep.success("x2/1", null);
+        for (WorkflowRun run : List.of(x1, whole, x2)) {
+            j.assertBuildStatusSuccess(j.waitForCompletion(run));
+        }
+        assertTrue(server.isFree());
+    }
+
+    @Test
+    void joinsWaitWhileALargerExecutorRequestWaits(JenkinsRule j) throws Exception {
+        declare(declare("server", 2, ""));
+
+        WorkflowRun x1 = start(j, "x1", "lock('server') { semaphore 'x1' }");
+        SemaphoreStep.waitForStart("x1/1", x1);
+        WorkflowRun both = start(j, "both", "lock(resource: 'server', quantity: 2) { semaphore 'both' }");
+        j.waitForMessage("waiting for execution", both);
+
+        WorkflowRun x2 = start(j, "x2", "lock('server') { semaphore 'x2' }");
+        j.waitForMessage("[server] cannot give 1 executor(s) now: an earlier request is waiting for it", x2);
+
+        SemaphoreStep.success("x1/1", null);
+        SemaphoreStep.waitForStart("both/1", both);
+        assertEquals(2, res("server").getExecutorsInUse());
+
+        SemaphoreStep.success("both/1", null);
+        SemaphoreStep.waitForStart("x2/1", x2);
+        SemaphoreStep.success("x2/1", null);
+        for (WorkflowRun run : List.of(x1, both, x2)) {
+            j.assertBuildStatusSuccess(j.waitForCompletion(run));
+        }
+        assertTrue(res("server").isFree());
+    }
+
+    @Test
+    void aNestedBlockJoinsItsOwnHoldWhenDisabledOrWaitedFor(JenkinsRule j) throws Exception {
+        declare(declare("server", 4, "servers"));
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+
+        WorkflowRun a =
+                start(j, "a", "lock('server') { semaphore 'outer'; lock('server') { echo 'inner block ran' } }");
+        SemaphoreStep.waitForStart("outer/1", a);
+        WorkflowRun whole = start(j, "whole", "lock(label: 'servers') { semaphore 'whole' }");
+        j.waitForMessage("waiting for execution", whole);
+        lrm.setDisabledCause(res("server"), "maintenance");
+
+        // a join by another build waits while the held resource is disabled, though executors are free
+        WorkflowRun b = start(j, "b", "lock('server') { semaphore 'b' }");
+        j.waitForMessage("[server] cannot give 1 executor(s) now: it is disabled", b);
+        j.waitForMessage("waiting for execution", b);
+        assertFalse(res("server").isShareHolderBuild(b.getExternalizableId()));
+
+        // neither the disabled resource nor the waiting label lock stops the inner block
+        SemaphoreStep.success("outer/1", null);
+        waitForEnd(a, 60);
+        j.assertBuildStatusSuccess(a);
+        j.assertLogContains("inner block ran", a);
+        assertFalse(res("server").isShareHolderBuild(b.getExternalizableId()));
+
+        lrm.setDisabledCause(res("server"), null);
+        SemaphoreStep.waitForStart("whole/1", whole);
+        SemaphoreStep.success("whole/1", null);
+        SemaphoreStep.waitForStart("b/1", b);
+        SemaphoreStep.success("b/1", null);
+        j.assertBuildStatusSuccess(j.waitForCompletion(whole));
+        j.assertBuildStatusSuccess(j.waitForCompletion(b));
+        assertTrue(res("server").isFree());
+    }
+
+    @Test
+    void aQueuedJoinWaitsBehindAnEarlierRequestWhileTheResourceIsStillHeld(JenkinsRule j) throws Exception {
+        declare(declare("server", 3, "servers"));
+        LockableResource server = res("server");
+
+        WorkflowRun x1 = start(j, "x1", "lock(resource: 'server', quantity: 2) { semaphore 'x1' }");
+        SemaphoreStep.waitForStart("x1/1", x1);
+        WorkflowRun x2 = start(j, "x2", "lock('server') { semaphore 'x2' }");
+        SemaphoreStep.waitForStart("x2/1", x2);
+        WorkflowRun whole = start(j, "whole", "lock(label: 'servers') { semaphore 'whole' }");
+        j.waitForMessage("waiting for execution", whole);
+        WorkflowRun y = start(j, "y", "lock('server') { semaphore 'y' }");
+        j.waitForMessage("waiting for execution", y);
+
+        // x2 frees an executor while x1 still holds two: the queued join must not pass the label lock
+        SemaphoreStep.success("x2/1", null);
+        j.assertBuildStatusSuccess(j.waitForCompletion(x2));
+        assertEquals(2, server.getExecutorsInUse());
+        assertFalse(server.isShareHolderBuild(y.getExternalizableId()));
+
+        SemaphoreStep.success("x1/1", null);
+        SemaphoreStep.waitForStart("whole/1", whole);
+        assertFalse(server.isHeldByExecutors());
+        assertFalse(server.isShareHolderBuild(y.getExternalizableId()));
+
+        SemaphoreStep.success("whole/1", null);
+        SemaphoreStep.waitForStart("y/1", y);
+        SemaphoreStep.success("y/1", null);
+        for (WorkflowRun run : List.of(x1, whole, y)) {
+            j.assertBuildStatusSuccess(j.waitForCompletion(run));
+        }
+        assertTrue(server.isFree());
+    }
+
+    @Test
+    void aDownstreamBuildJoinsTheHoldOfItsParentWhileAnotherRequestWaits(JenkinsRule j) throws Exception {
+        declare(declare("server", 2, "servers"));
+        job(j, "child", "lock('server') { echo 'child block ran' }");
+        WorkflowRun parent = start(j, "parent", "lock('server') { semaphore 'parent'; build job: 'child' }");
+        SemaphoreStep.waitForStart("parent/1", parent);
+        WorkflowRun whole = start(j, "whole", "lock(label: 'servers') { semaphore 'whole' }");
+        j.waitForMessage("waiting for execution", whole);
+
+        // the parent waits for the child, so the child must not wait behind the label lock
+        SemaphoreStep.success("parent/1", null);
+        waitForEnd(parent, 60);
+        j.assertBuildStatusSuccess(parent);
+        WorkflowRun child =
+                j.jenkins.getItemByFullName("child", WorkflowJob.class).getBuildByNumber(1);
+        j.assertBuildStatusSuccess(child);
+        j.assertLogContains("child block ran", child);
+
+        SemaphoreStep.waitForStart("whole/1", whole);
+        SemaphoreStep.success("whole/1", null);
+        j.assertBuildStatusSuccess(j.waitForCompletion(whole));
+        assertTrue(res("server").isFree());
     }
 
     @Test
