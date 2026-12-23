@@ -140,6 +140,12 @@ public class LockableResourcesManager extends GlobalConfiguration {
     private boolean failFastOnInsufficientResources;
 
     /**
+     * When enabled, a lock step on a label that no resource in the selected group has yet waits until
+     * such a resource is added. When disabled (default), the step fails.
+     */
+    private boolean waitForMissingLabels;
+
+    /**
      * Controls whether ephemeral resources can be created automatically.
      * When enabled (default), locking a non-existent resource creates it dynamically.
      * When disabled, locking a non-existent resource will block until it is manually created.
@@ -260,6 +266,15 @@ public class LockableResourcesManager extends GlobalConfiguration {
 
     public boolean isFailFastOnInsufficientResources() {
         return failFastOnInsufficientResources;
+    }
+
+    @DataBoundSetter
+    public void setWaitForMissingLabels(boolean waitForMissingLabels) {
+        this.waitForMissingLabels = waitForMissingLabels;
+    }
+
+    public boolean isWaitForMissingLabels() {
+        return waitForMissingLabels;
     }
 
     /**
@@ -3138,6 +3153,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
 
                 available = this.getFreeResourcesWithLabel(
                         requiredResources.isGroupOnly() ? null : requiredResources.label,
+                        requiredResources.getGroup(),
                         requiredAmount,
                         selectStrategy,
                         logger,
@@ -3254,6 +3270,10 @@ public class LockableResourcesManager extends GlobalConfiguration {
                         printLogs("Invalid resource quantity: " + requirement.requiredNumber, logger, Level.WARNING);
                         return null;
                     }
+                }
+                if (amount <= 0 && possible.isEmpty() && !requirement.isGroupOnly()) {
+                    printLogs(noResourceWithLabelYet(requirement.label, requirement.getGroup()), logger, Level.FINE);
+                    return null;
                 }
                 if (amount <= 0) {
                     amount = possible.size();
@@ -3442,10 +3462,17 @@ public class LockableResourcesManager extends GlobalConfiguration {
     }
 
     // ---------------------------------------------------------------------------
+    /** Log message for a label that no resource in the group has yet. The next log line says whether the step waits. */
+    private static String noResourceWithLabelYet(@NonNull String label, @NonNull String group) {
+        return "No resource" + withLabel(label) + " in group [" + group + "] exists yet.";
+    }
+
+    // ---------------------------------------------------------------------------
     @CheckForNull
     @Restricted(NoExternalUse.class)
     private List<LockableResource> getFreeResourcesWithLabel(
             @Nullable String label,
+            @NonNull String group,
             long amount,
             final @Nullable ResourceSelectStrategy selectStrategy,
             final @Nullable PrintStream logger,
@@ -3462,6 +3489,10 @@ public class LockableResourcesManager extends GlobalConfiguration {
         // Applied here so amount<=0 ("all") resolves to "all visible matching".
         candidates.removeIf(r -> !candidateFilter.test(r));
 
+        if (amount <= 0 && candidates.isEmpty() && label != null) {
+            printLogs(noResourceWithLabelYet(label, group), logger, Level.FINE);
+            return null;
+        }
         if (amount <= 0) {
             amount = candidates.size();
         }

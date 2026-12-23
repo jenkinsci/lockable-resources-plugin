@@ -11,6 +11,7 @@ import hudson.model.AbstractDescribableImpl;
 import hudson.model.AutoCompletionCandidates;
 import hudson.model.Descriptor;
 import hudson.model.Item;
+import hudson.model.Label;
 import hudson.util.FormValidation;
 import hudson.util.ListBoxModel;
 import java.io.Serializable;
@@ -20,6 +21,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.stream.Collectors;
 import jenkins.model.Jenkins;
+import org.jenkins.plugins.lockableresources.queue.Utils;
 import org.kohsuke.stapler.AncestorInPath;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.DataBoundSetter;
@@ -319,7 +321,8 @@ public class LockStepResource extends AbstractDescribableImpl<LockStepResource> 
     // -------------------------------------------------------------------------
     /**
      * Label and resource are mutual exclusive. The label, if provided, must be configured (at least
-     * one resource must have this label).
+     * one resource must have this label), unless {@link LockableResourcesManager#isWaitForMissingLabels()}
+     * is enabled.
      */
     public static void validate(
             String resource,
@@ -368,7 +371,11 @@ public class LockStepResource extends AbstractDescribableImpl<LockStepResource> 
             throw new IllegalArgumentException(Messages.error_labelAndNameSpecified());
         }
         if (label != null && !LockableResourcesManager.get().isValidLabel(label)) {
-            throw new IllegalArgumentException(Messages.error_labelDoesNotExist(label));
+            if (!LockableResourcesManager.get().isWaitForMissingLabels()) {
+                throw new IllegalArgumentException(Messages.error_labelDoesNotExist(label));
+            }
+            // a malformed label expression would fail on every later queue pass, so fail now
+            Label.parseExpression(label);
         }
         if (resourceSelectStrategy != null) {
             try {
@@ -410,9 +417,35 @@ public class LockStepResource extends AbstractDescribableImpl<LockStepResource> 
             if (Util.fixEmptyAndTrim(value) == null) {
                 return FormValidation.ok();
             }
-            return Jenkins.get()
-                    .getDescriptorByType(RequiredResourcesProperty.DescriptorImpl.class)
-                    .doCheckGroup(value, resource, label, item);
+            return checkGroup(value, resource, label, item);
+        }
+
+        /**
+         * Group check of the lock step. When {@link LockableResourcesManager#isWaitForMissingLabels()} is
+         * enabled, the step waits for a label that no resource in the group has yet, so only the group has to
+         * exist.
+         */
+        static FormValidation checkGroup(String value, String resource, String label, Item item) {
+            LockableResourcesManager lrm = LockableResourcesManager.get();
+            if (Util.fixEmptyAndTrim(label) == null || !lrm.isWaitForMissingLabels()) {
+                return Jenkins.get()
+                        .getDescriptorByType(RequiredResourcesProperty.DescriptorImpl.class)
+                        .doCheckGroup(value, resource, label, item);
+            }
+            if (item != null) {
+                item.checkPermission(Item.CONFIGURE);
+            } else {
+                Jenkins.get().checkPermission(Jenkins.ADMINISTER);
+            }
+            if (Utils.containsVariable(value)) {
+                return FormValidation.ok();
+            }
+            try {
+                lrm.validateGroupExists(value);
+                return FormValidation.ok();
+            } catch (IllegalArgumentException e) {
+                return FormValidation.error(e.getMessage());
+            }
         }
 
         @RequirePOST
@@ -461,6 +494,15 @@ public class LockStepResource extends AbstractDescribableImpl<LockStepResource> 
                 return FormValidation.error(Messages.error_labelOrNameMustBeSpecified());
             }
             if (resourceLabel != null && !LockableResourcesManager.get().isValidLabel(resourceLabel)) {
+                if (LockableResourcesManager.get().isWaitForMissingLabels()) {
+                    try {
+                        // a malformed expression fails at run time even with the wait option
+                        Label.parseExpression(resourceLabel);
+                    } catch (IllegalArgumentException e) {
+                        return FormValidation.error(e.getMessage());
+                    }
+                    return FormValidation.warning(Messages.warning_labelWillBeWaitedFor(resourceLabel));
+                }
                 return FormValidation.error(Messages.error_labelDoesNotExist(resourceLabel));
             }
             return FormValidation.ok();

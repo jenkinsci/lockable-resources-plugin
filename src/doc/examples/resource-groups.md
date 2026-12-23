@@ -17,6 +17,8 @@ that group. Removing a catalog entry does not move or delete its resources:
 groups still referenced by resources remain available, without the removed description.
 Requesting an unknown group reports that the group does not exist. An existing
 group with no matching resources reports that no resources match the request.
+For a Pipeline `lock` on a label, the global option **Wait for a label that no
+resource has yet** makes the step wait for such a resource instead.
 
 Configure `device-01` in `common` and `device-02` in `release`, both with labels
 `armhf env=dev os=bullseye`. Group membership is separate from labels.
