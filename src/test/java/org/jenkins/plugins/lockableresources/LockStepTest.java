@@ -138,6 +138,68 @@ class LockStepTest extends LockStepTestBase {
         assertNull(manager.fromName("R3"));
     }
 
+    // Regression coverage for:
+    // https://github.com/jenkinsci/lockable-resources-plugin/issues/260
+    @Test
+    @Issue("260")
+    void extraGetsEphemeralResourcesReleasedOneByOne(JenkinsRule j) throws Exception {
+        LockableResourcesManager manager = LockableResourcesManager.get();
+
+        // job-1 and job-2 each create and lock one ephemeral resource.
+        WorkflowJob job1 = j.jenkins.createProject(WorkflowJob.class, "job-1");
+        job1.setDefinition(new CpsFlowDefinition("""
+                lock(resource: 'resource-1') {
+                    semaphore 'job-1'
+                }
+                """, true));
+        WorkflowJob job2 = j.jenkins.createProject(WorkflowJob.class, "job-2");
+        job2.setDefinition(new CpsFlowDefinition("""
+                lock(resource: 'resource-2') {
+                    semaphore 'job-2'
+                }
+                """, true));
+        WorkflowRun b1 = job1.scheduleBuild2(0).waitForStart();
+        SemaphoreStep.waitForStart("job-1/1", b1);
+        WorkflowRun b2 = job2.scheduleBuild2(0).waitForStart();
+        SemaphoreStep.waitForStart("job-2/1", b2);
+
+        // job-all waits for both resources.
+        WorkflowJob jobAll = j.jenkins.createProject(WorkflowJob.class, "job-all");
+        jobAll.setDefinition(new CpsFlowDefinition("""
+                lock(extra: [[resource: 'resource-1'], [resource: 'resource-2']]) {
+                    semaphore 'job-all'
+                }
+                """, true));
+        WorkflowRun bAll = jobAll.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("is not free, waiting for execution", bAll);
+
+        // job-1 releases resource-1 first, while job-2 still holds resource-2, so job-all keeps waiting.
+        SemaphoreStep.success("job-1/1", null);
+        j.assertBuildStatusSuccess(j.waitForCompletion(b1));
+        isPaused(bAll, 1, 1);
+        SemaphoreStep.success("job-2/1", null);
+        j.assertBuildStatusSuccess(j.waitForCompletion(b2));
+
+        // job-all holds both resources, not only the one released last.
+        SemaphoreStep.waitForStart("job-all/1", bAll);
+        assertNotNull(manager.fromName("resource-1"));
+        assertSame(bAll, manager.fromName("resource-1").getBuild());
+        assertNotNull(manager.fromName("resource-2"));
+        assertSame(bAll, manager.fromName("resource-2").getBuild());
+
+        // So a new job-1 build waits for job-all instead of taking resource-1 at once.
+        WorkflowRun b1Again = job1.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("[resource-1] is locked by build " + bAll.getFullDisplayName(), b1Again);
+        isPaused(b1Again, 1, 1);
+
+        SemaphoreStep.success("job-all/1", null);
+        j.assertBuildStatusSuccess(j.waitForCompletion(bAll));
+        SemaphoreStep.waitForStart("job-1/2", b1Again);
+        assertSame(b1Again, manager.fromName("resource-1").getBuild());
+        SemaphoreStep.success("job-1/2", null);
+        j.assertBuildStatusSuccess(j.waitForCompletion(b1Again));
+    }
+
     @Test
     void lockWithMixedParameters(JenkinsRule j) throws Exception {
         LockableResourcesManager lrm = LockableResourcesManager.get();
