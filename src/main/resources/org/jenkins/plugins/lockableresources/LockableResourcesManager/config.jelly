@@ -29,6 +29,9 @@
       <f:entry field="failFastOnInsufficientResources">
         <f:checkbox title="${%configuration.failFastOnInsufficientResources.title}"/>
       </f:entry>
+      <f:entry field="waitForMissingLabels">
+        <f:checkbox title="${%configuration.waitForMissingLabels.title}"/>
+      </f:entry>
     </f:entry>
 
     <f:entry title="${%groups.title}" field="resourceGroups">

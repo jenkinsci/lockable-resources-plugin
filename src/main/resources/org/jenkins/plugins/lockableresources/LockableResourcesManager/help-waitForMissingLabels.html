@@ -1,0 +1,14 @@
+<div>
+  Disabled by default. When disabled, a <code>lock</code> step on a <code>label</code> that no
+  resource in the selected group has fails right away.
+  When enabled, the step waits until a resource with that label is added, for example by a job
+  that creates resources on demand. This also applies to <code>extra</code> entries.
+  The selected resource group must still exist, so declare it under <em>Global resource groups</em>
+  if all of its resources can be removed. A mistyped label also waits, so set
+  <code>timeoutForAllocateResource</code> on the step to limit the wait. With
+  <code>skipIfLocked</code>, the step skips its body instead of waiting.
+  If <em>Fail immediately when the selected group has fewer matching resources than the requested
+  quantity</em> is also enabled, a step that requests a positive <code>quantity</code> still fails.
+  Freestyle jobs, locks on a remote server (<code>serverId</code>) and <code>lockNode</code> are
+  not affected.
+</div>
