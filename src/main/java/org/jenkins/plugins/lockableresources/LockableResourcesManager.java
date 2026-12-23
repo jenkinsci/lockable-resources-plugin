@@ -1899,7 +1899,12 @@ public class LockableResourcesManager extends GlobalConfiguration {
         }
         if (entry != null && isExecutorRequest(nextContext.getResources())) {
             List<LockableResource> acquired = acquireExecutorsNow(
-                    nextContext.getResources(), build, entry, nextContext.getReason(), nextContext.getLogger());
+                    nextContext.getResources(),
+                    build,
+                    entry,
+                    nextContext.getReason(),
+                    nextContext.getLogger(),
+                    nextContext);
             if (acquired == null) {
                 // defensive; getNextQueuedContextEntry() just checked it
                 LOGGER.warning("Can not acquire executors: " + nextContext.candidates);
@@ -2123,7 +2128,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
             return entry;
         }
         if (isExecutorRequest(entry.getResources())) {
-            if (entry.getBuild() == null || planExecutors(entry.getResources()) == null) {
+            if (entry.getBuild() == null || planExecutors(entry.getResources(), entry.getBuild(), entry) == null) {
                 return null;
             }
             entry.candidates = getRequiredNames(entry.getResources());
@@ -2238,6 +2243,14 @@ public class LockableResourcesManager extends GlobalConfiguration {
             return r.isShareHolderBuild(buildId);
         }
         if (!heldShareId.equals(shareId)) {
+            return false;
+        }
+        return isHeldByAncestry(r, ancestry);
+    }
+
+    /** Whether one of the holder builds of {@code r} is in {@code ancestry}: the build or an upstream build of it. */
+    private static boolean isHeldByAncestry(@NonNull LockableResource r, @CheckForNull Ancestry ancestry) {
+        if (ancestry == null) {
             return false;
         }
         for (String holderBuild : r.getShareHolderBuilds()) {
@@ -2593,9 +2606,23 @@ public class LockableResourcesManager extends GlobalConfiguration {
      * gives the requested executors when it is free, or when it is held only by executor holds and has
      * enough executors left. Any other resource must be free and is taken as a whole. Returns {@code
      * null} when the request has to wait. Read-only. Must be called under {@link #syncResources}.
+     *
+     * <p>A join waits while an earlier request waits for the same resource (see {@link
+     * #isWantedByEarlierWaiter}), so that overlapping executor holds cannot keep a resource busy
+     * forever. A join by a build that holds the resource, or by a downstream build of a holder (as far as
+     * its upstream causes tell), is exempt, and may also join while the resource is disabled: the holder
+     * may be waiting for it, so refusing it would deadlock a nested block or a downstream build, as for
+     * share holds.
+     *
+     * @param build the build of the request, or {@code null} if unknown
+     * @param stopBefore the queued request itself, or {@code null} for a new request
      */
     @CheckForNull
-    private ExecutorPlan planExecutors(@NonNull List<LockableResourcesStruct> structs) {
+    private ExecutorPlan planExecutors(
+            @NonNull List<LockableResourcesStruct> structs,
+            @CheckForNull Run<?, ?> build,
+            @CheckForNull QueuedContextStruct stopBefore) {
+        Ancestry ancestry = null;
         ExecutorPlan plan = new ExecutorPlan();
         for (Map.Entry<String, Integer> request : requestedExecutors(structs).entrySet()) {
             String name = request.getKey();
@@ -2620,11 +2647,16 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 }
                 plan.toStart.put(r, executors > 1 ? count : 0);
             } else if (executors > 1
-                    && !r.isDisabled()
                     && isSharedLocalHold(r)
                     && r.isHeldByExecutors()
                     && !r.isReleaseDelayed()
                     && r.getExecutorsInUse() + count <= executors) {
+                if (ancestry == null && build != null) {
+                    ancestry = ancestryOf(build);
+                }
+                if (!isHeldByAncestry(r, ancestry) && (r.isDisabled() || isWantedByEarlierWaiter(r, stopBefore))) {
+                    return null;
+                }
                 plan.toJoin.put(r, count);
             } else {
                 return null;
@@ -2648,9 +2680,10 @@ public class LockableResourcesManager extends GlobalConfiguration {
             @CheckForNull String reason,
             @CheckForNull PrintStream logger) {
         synchronized (syncResources) {
-            List<LockableResource> acquired = acquireExecutorsNow(structs, build, shareHolderEntry, reason, logger);
+            List<LockableResource> acquired =
+                    acquireExecutorsNow(structs, build, shareHolderEntry, reason, logger, null);
             if (acquired == null) {
-                explainExecutorWait(structs, logger);
+                explainExecutorWait(structs, build, logger);
             }
             return acquired;
         }
@@ -2662,8 +2695,9 @@ public class LockableResourcesManager extends GlobalConfiguration {
             @NonNull Run<?, ?> build,
             @NonNull String shareHolderEntry,
             @CheckForNull String reason,
-            @CheckForNull PrintStream logger) {
-        ExecutorPlan plan = planExecutors(structs);
+            @CheckForNull PrintStream logger,
+            @CheckForNull QueuedContextStruct stopBefore) {
+        ExecutorPlan plan = planExecutors(structs, build, stopBefore);
         if (plan == null) {
             return null;
         }
@@ -2717,7 +2751,11 @@ public class LockableResourcesManager extends GlobalConfiguration {
     }
 
     /** Writes which resource with executors keeps an executor request waiting, and why. */
-    private void explainExecutorWait(@NonNull List<LockableResourcesStruct> structs, @CheckForNull PrintStream logger) {
+    private void explainExecutorWait(
+            @NonNull List<LockableResourcesStruct> structs,
+            @NonNull Run<?, ?> build,
+            @CheckForNull PrintStream logger) {
+        Ancestry ancestry = ancestryOf(build);
         for (Map.Entry<String, Integer> request : requestedExecutors(structs).entrySet()) {
             LockableResource r = fromName(request.getKey());
             if (r == null || r.getExecutors() <= 1) {
@@ -2729,7 +2767,14 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 why = "it has only " + r.getExecutors() + " executors";
             } else if (r.isFree()) {
                 continue;
-            } else if (r.isHeldByExecutors() && !r.isReleaseDelayed() && !r.isDisabled()) {
+            } else if (isSharedLocalHold(r)
+                    && r.isHeldByExecutors()
+                    && !r.isReleaseDelayed()
+                    && r.getExecutorsInUse() + count <= r.getExecutors()
+                    && !isHeldByAncestry(r, ancestry)
+                    && (r.isDisabled() || isWantedByEarlierWaiter(r, null))) {
+                why = r.isDisabled() ? "it is disabled" : "an earlier request is waiting for it";
+            } else if (r.isHeldByExecutors() && !r.isReleaseDelayed()) {
                 why = (r.getExecutors() - r.getExecutorsInUse()) + " of its " + r.getExecutors()
                         + " executors are free";
             } else {
@@ -3537,6 +3582,52 @@ public class LockableResourcesManager extends GlobalConfiguration {
             return !isBlockedByWriteWaiter(resource, stopBefore);
         }
         return !resource.isLocked();
+    }
+
+    /**
+     * Returns {@code true} if a request ahead of {@code stopBefore} (or anywhere in the queue when
+     * {@code stopBefore} is {@code null}), or any remote request, waits for a resource set that
+     * matches {@code resource}. Stops new executor joins from keeping a resource with executors busy
+     * forever while a request that needs it as a whole, or more of its executors, waits. A queued
+     * executor request that asks for more executors than the resource has is skipped, because it waits
+     * for a configuration change and not for the holders. Must be called under {@link #syncResources}.
+     */
+    private boolean isWantedByEarlierWaiter(
+            @NonNull LockableResource resource, @CheckForNull QueuedContextStruct stopBefore) {
+        for (QueuedContextStruct queued : this.queuedContexts) {
+            if (queued == stopBefore) {
+                break;
+            }
+            if (!queued.isValid() || queued.isTimedOut()) {
+                continue;
+            }
+            List<LockableResourcesStruct> structs = queued.getResources();
+            if (structs == null) {
+                continue;
+            }
+            if (isExecutorRequest(structs)) {
+                Integer wanted = requestedExecutors(structs).get(resource.getName());
+                if (wanted != null && wanted > resource.getExecutors()) {
+                    continue;
+                }
+            }
+            for (LockableResourcesStruct struct : structs) {
+                if (struct != null && structMatchesResource(struct, resource)) {
+                    return true;
+                }
+            }
+        }
+        for (RemoteQueueEntry remote : getRemoteQueueEntries()) {
+            if (!remote.isValid() || remote.isTimedOut()) {
+                continue;
+            }
+            for (LockableResourcesStruct struct : remote.getStructs()) {
+                if (struct != null && structMatchesResource(struct, resource)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
