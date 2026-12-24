@@ -3762,7 +3762,8 @@ public class LockableResourcesManager extends GlobalConfiguration {
         synchronized (syncResources) {
             for (Iterator<QueuedContextStruct> iter = this.queuedContexts.listIterator(); iter.hasNext(); ) {
                 QueuedContextStruct entry = iter.next();
-                if (entry.getContext() == context) {
+                // not ==, after a restart the queue and the step execution hold different instances
+                if (context.equals(entry.getContext())) {
                     iter.remove();
                     statisticsRecorder.stopWaiting(entry.getId());
                     save();
