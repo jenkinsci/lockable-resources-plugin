@@ -31,6 +31,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -197,6 +198,16 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
      */
     @CheckForNull
     private LockMode access = null;
+
+    /**
+     * Executors held by each lock block of {@link #shareHolders}, for a resource with more than one
+     * executor: holder entry to number of executors. A holder entry without a count holds the whole
+     * resource. {@code null} when no block holds executors, so the configuration of other resources
+     * stays as it was. Not configurable.
+     *
+     * <p>Guarded by {@link LockableResourcesManager#syncResources}, like {@link #shareHolders}.
+     */
+    private LinkedHashMap<String, Integer> executorHolds = null;
 
     /**
      * Epoch millis when a delayed release (lock step onReleaseDelay / onCancelDelay) frees this
@@ -1085,6 +1096,11 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
                         "The resource [%s] is locked by build %s until its release delay is over at %s.",
                         name, holder, format.format(new Date(releaseAt)));
             }
+            if (isHeldByExecutors()) {
+                return String.format(
+                        "The resource [%s] has %d of its %d executors in use by %s.",
+                        name, getExecutorsInUse(), getExecutors(), String.join(", ", getShareHolderBuilds()));
+            }
             if (lockBuild != null) {
                 if (isReadLocked()) {
                     int count = getReadHolderCount();
@@ -1321,6 +1337,7 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
     @Restricted(NoExternalUse.class)
     public boolean removeShareHolder(@NonNull String entry) {
         boolean removed = shareHolders.remove(entry);
+        removeExecutorHold(entry);
         if (removed) {
             promotePrimaryHolder();
         }
@@ -1336,8 +1353,10 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
     public boolean removeShareHoldersOfBuild(@NonNull String buildExternalizableId) {
         boolean removed = false;
         for (Iterator<String> it = shareHolders.iterator(); it.hasNext(); ) {
-            if (buildIdOfShareHolderEntry(it.next()).equals(buildExternalizableId)) {
+            String entry = it.next();
+            if (buildIdOfShareHolderEntry(entry).equals(buildExternalizableId)) {
                 it.remove();
+                removeExecutorHold(entry);
                 removed = true;
             }
         }
@@ -1370,6 +1389,98 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
         this.shareId = null;
         this.access = null;
         this.shareHolders.clear();
+        this.executorHolds = null;
+    }
+
+    // ---------------------------------------------------------------------------
+    // Executor holds (a resource with more than one executor). All mutators are expected to be called
+    // while holding LockableResourcesManager.syncResources.
+
+    /**
+     * Starts a hold of {@code count} executors by the first lock block. Like {@link #startShare} for a
+     * plain hold, and records the executor count of the block.
+     */
+    @Restricted(NoExternalUse.class)
+    public void startExecutorHold(@NonNull Run<?, ?> build, @NonNull String entry, int count) {
+        startShare(build, null, entry);
+        putExecutorHold(entry, count);
+    }
+
+    /**
+     * Adds a lock block that holds {@code count} executors of the current hold.
+     *
+     * @return {@code false} if the entry was already present
+     */
+    @Restricted(NoExternalUse.class)
+    public boolean addExecutorHold(@NonNull String entry, int count) {
+        if (!addShareHolder(entry)) {
+            return false;
+        }
+        putExecutorHold(entry, count);
+        return true;
+    }
+
+    private void putExecutorHold(@NonNull String entry, int count) {
+        if (executorHolds == null) {
+            executorHolds = new LinkedHashMap<>();
+        }
+        executorHolds.put(entry, Math.max(1, count));
+    }
+
+    private void removeExecutorHold(@NonNull String entry) {
+        if (executorHolds != null) {
+            executorHolds.remove(entry);
+            if (executorHolds.isEmpty()) {
+                executorHolds = null;
+            }
+        }
+    }
+
+    /**
+     * Number of executors the lock block with {@code entry} holds, or 0 when it holds none of them
+     * separately (no hold, or a hold of the whole resource).
+     */
+    @Restricted(NoExternalUse.class)
+    public int getExecutorHold(@NonNull String entry) {
+        synchronized (LockableResourcesManager.syncResources) {
+            Integer count = executorHolds == null ? null : executorHolds.get(entry);
+            return count == null ? 0 : count;
+        }
+    }
+
+    /**
+     * True when the resource is held only by lock blocks that each hold some of its executors, so
+     * another block may take the executors that are left.
+     */
+    @Restricted(NoExternalUse.class)
+    public boolean isHeldByExecutors() {
+        synchronized (LockableResourcesManager.syncResources) {
+            if (executorHolds == null || shareHolders.isEmpty() || shareId != null) {
+                return false;
+            }
+            return executorHolds.keySet().containsAll(shareHolders);
+        }
+    }
+
+    /**
+     * Number of executors in use. A resource held as a whole (a resource with one executor, a
+     * freestyle build, a remote client, a release delay, a share, a read lock) uses all of them.
+     */
+    @Exported
+    public int getExecutorsInUse() {
+        synchronized (LockableResourcesManager.syncResources) {
+            if (!isLocked()) {
+                return 0;
+            }
+            if (!isHeldByExecutors() || isReleaseDelayed() || remoteLockedBy != null) {
+                return getExecutors();
+            }
+            int used = 0;
+            for (String entry : shareHolders) {
+                used += executorHolds.get(entry);
+            }
+            return used;
+        }
     }
 
     public Task getTask() {
