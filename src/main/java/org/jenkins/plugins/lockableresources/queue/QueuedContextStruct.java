@@ -93,6 +93,10 @@ public class QueuedContextStruct implements Serializable {
     // cached per-candidate access modes matching {@link #candidates}
     public transient Map<String, LockMode> candidateAccess = null;
 
+    // cached names of the resources picked for each of {@link #getResources()}, in the same order, see
+    // LockableResourcesManager#getAvailableResourcesWithAccess(List, PrintStream, ResourceSelectStrategy, List)
+    public transient List<List<String>> candidatesPerRequirement = null;
+
     private static final Logger LOGGER = Logger.getLogger(QueuedContextStruct.class.getName());
 
     private String id = null;

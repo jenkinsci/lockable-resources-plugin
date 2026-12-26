@@ -89,6 +89,25 @@ public class LockStepResource extends AbstractDescribableImpl<LockStepResource> 
         }
     }
 
+    /**
+     * Name of an environment variable that receives the names of the resources locked for this entry only. Used
+     * for {@code extra} entries, so each one can tell which resources it got. Null sets no variable.
+     */
+    @CheckForNull
+    private String variable = null;
+
+    /** @since TODO */
+    @CheckForNull
+    public String getVariable() {
+        return variable;
+    }
+
+    /** @since TODO */
+    @DataBoundSetter
+    public void setVariable(@Nullable String variable) {
+        this.variable = Util.fixEmptyAndTrim(variable);
+    }
+
     LockStepResource(@Nullable String resource, @Nullable String label, int quantity) {
         this(resource, label, quantity, null);
     }

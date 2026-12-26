@@ -4,6 +4,7 @@ import edu.umd.cs.findbugs.annotations.NonNull;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import hudson.AbortException;
 import hudson.EnvVars;
+import hudson.Util;
 import hudson.model.Run;
 import hudson.model.TaskListener;
 import java.io.IOException;
@@ -82,6 +83,9 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
             if (step.getResources().stream().anyMatch(r -> r.candidates != null)) {
                 throw new AbortException(Messages.error_candidatesNotSupportedForRemoteLocks());
             }
+            if (step.getResources().stream().anyMatch(r -> r.getVariable() != null)) {
+                throw new AbortException(Messages.error_extraVariableNotSupportedForRemoteLocks());
+            }
             if (step.onReleaseDelay > 0 || step.onCancelDelay > 0) {
                 // fail before anything is sent to the remote server; also covers forcedServerId
                 throw new AbortException(Messages.error_releaseDelayNotSupportedForRemoteLocks());
@@ -149,6 +153,8 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                     requirement.setGroupOnly(
                             resource.resource == null && resource.label == null && resource.candidates == null);
                     requirement.setAccess(LockMode.parse(resource.getAccess()));
+                    // the extra entry's own variable, set to the resources picked for this entry only
+                    requirement.requiredVar = resource.getVariable();
                     resourceHolderList.add(requirement);
                 }
                 LockedResourcesBuildAction.addLog(run, resourceNames, "try", step.toString(), step.shareId);
@@ -171,13 +177,17 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                             entry,
                             step.shareId,
                             step.onReleaseDelay,
-                            step.onCancelDelay);
+                            step.onCancelDelay,
+                            NOT_QUEUED,
+                            resourceHolderList,
+                            null);
                     lrm.admitJoinableContexts();
                     return false;
                 }
                 // determine if there are enough resources available to proceed
-                LinkedHashMap<LockableResource, LockMode> availableWithAccess =
-                        lrm.getAvailableResourcesWithAccess(resourceHolderList, logger, resourceSelectStrategy);
+                List<List<String>> picksPerRequirement = new ArrayList<>();
+                LinkedHashMap<LockableResource, LockMode> availableWithAccess = lrm.getAvailableResourcesWithAccess(
+                        resourceHolderList, logger, resourceSelectStrategy, picksPerRequirement);
                 if (availableWithAccess == null || availableWithAccess.isEmpty()) {
                     LOGGER.fine("No available resources: " + availableWithAccess);
                     return onLockFailed(logger, resourceHolderList);
@@ -203,7 +213,10 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                         entry,
                         step.shareId,
                         step.onReleaseDelay,
-                        step.onCancelDelay);
+                        step.onCancelDelay,
+                        NOT_QUEUED,
+                        resourceHolderList,
+                        picksPerRequirement);
                 lrm.admitJoinableContexts();
                 return false;
             }
@@ -502,7 +515,6 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
      * known, the resources of the block are freed and the step fails. The failure is not rethrown,
      * because this may run inside the unlock of another build.
      */
-    @SuppressFBWarnings(value = "REC_CATCH_EXCEPTION", justification = "not sure which exceptions might be catch.")
     @Restricted(NoExternalUse.class)
     public static void proceed(
             final LinkedHashMap<String, List<LockableResourceProperty>> lockedResources,
@@ -514,6 +526,41 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
             long onReleaseDelay,
             long onCancelDelay,
             long queuedAtMillis) {
+        proceed(
+                lockedResources,
+                context,
+                resourceDescription,
+                variable,
+                shareHolderEntry,
+                shareId,
+                onReleaseDelay,
+                onCancelDelay,
+                queuedAtMillis,
+                null,
+                null);
+    }
+
+    /**
+     * Same as {@link #proceed(LinkedHashMap, StepContext, String, String, String, String, long, long, long)}, and
+     * also sets the variable of each requirement in {@code requirements} that has one (an {@code extra} entry's
+     * {@code variable}) to the resources picked for that requirement. {@code picksPerRequirement} holds those names
+     * in the order of {@code requirements}; when it is {@code null} each requirement's named resources are used,
+     * which is right for a share request, as it has named resources only.
+     */
+    @SuppressFBWarnings(value = "REC_CATCH_EXCEPTION", justification = "not sure which exceptions might be catch.")
+    @Restricted(NoExternalUse.class)
+    public static void proceed(
+            final LinkedHashMap<String, List<LockableResourceProperty>> lockedResources,
+            StepContext context,
+            String resourceDescription,
+            final String variable,
+            @edu.umd.cs.findbugs.annotations.CheckForNull final String shareHolderEntry,
+            @edu.umd.cs.findbugs.annotations.CheckForNull final String shareId,
+            long onReleaseDelay,
+            long onCancelDelay,
+            long queuedAtMillis,
+            @edu.umd.cs.findbugs.annotations.CheckForNull final List<LockableResourcesStruct> requirements,
+            @edu.umd.cs.findbugs.annotations.CheckForNull final List<List<String>> picksPerRequirement) {
         Run<?, ?> build;
         FlowNode node;
         try {
@@ -551,7 +598,9 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                             shareId,
                             onReleaseDelay,
                             onCancelDelay));
-            if (variable != null && !variable.isEmpty()) {
+            final LinkedHashMap<String, LinkedHashMap<String, List<LockableResourceProperty>>> entryResources =
+                    resourcesPerVariable(requirements, picksPerRequirement, lockedResources);
+            if ((variable != null && !variable.isEmpty()) || !entryResources.isEmpty()) {
                 Map<String, String> resourceLabels = new LinkedHashMap<>();
                 for (String resourceName : resourceNames) {
                     LockableResource resource = LockableResourcesManager.get().fromName(resourceName);
@@ -564,9 +613,29 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
 
                             @Override
                             public void expand(@NonNull EnvVars env) {
-                                Map<String, String> variables =
+                                Map<String, String> variables = new LinkedHashMap<>();
+                                // null when the block was started by an older plugin version before a restart
+                                if (entryResources != null) {
+                                    for (Map.Entry<String, LinkedHashMap<String, List<LockableResourceProperty>>>
+                                            entry : entryResources.entrySet()) {
+                                        if (entry.getKey().equalsIgnoreCase(variable)) {
+                                            // the lock step's own variable wins, with all its indexed variables
+                                            // (environment variable names ignore case)
+                                            continue;
+                                        }
+                                        Map<String, String> entryVariables =
+                                                buildLockEnvVars(entry.getKey(), entry.getValue(), resourceLabels);
+                                        if (entryVariables != null) {
+                                            variables.putAll(entryVariables);
+                                        }
+                                    }
+                                }
+                                Map<String, String> stepVariables =
                                         buildLockEnvVars(variable, lockedResources, resourceLabels);
-                                if (variables == null) {
+                                if (stepVariables != null) {
+                                    variables.putAll(stepVariables);
+                                }
+                                if (variables.isEmpty()) {
                                     return;
                                 }
                                 LOGGER.finest("Setting "
@@ -627,6 +696,52 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
             @edu.umd.cs.findbugs.annotations.CheckForNull String variable,
             @NonNull LinkedHashMap<String, List<LockableResourceProperty>> lockedResources) {
         return buildLockEnvVars(variable, lockedResources, Collections.emptyMap());
+    }
+
+    /**
+     * Returns the locked resources of each requirement that has a variable ({@link
+     * LockableResourcesStruct#requiredVar}), keyed by that variable, in the order the resources were picked. {@code
+     * picksPerRequirement} holds the names picked for each requirement, in the order of {@code requirements}; when
+     * it is {@code null} or too short, a requirement's named resources are used. Two requirements with the same
+     * variable, ignoring case, share it. Returns an empty map when no requirement has a variable.
+     */
+    @Restricted(NoExternalUse.class)
+    static LinkedHashMap<String, LinkedHashMap<String, List<LockableResourceProperty>>> resourcesPerVariable(
+            @edu.umd.cs.findbugs.annotations.CheckForNull List<LockableResourcesStruct> requirements,
+            @edu.umd.cs.findbugs.annotations.CheckForNull List<List<String>> picksPerRequirement,
+            LinkedHashMap<String, List<LockableResourceProperty>> lockedResources) {
+        LinkedHashMap<String, LinkedHashMap<String, List<LockableResourceProperty>>> result = new LinkedHashMap<>();
+        if (requirements == null) {
+            return result;
+        }
+        for (int i = 0; i < requirements.size(); i++) {
+            LockableResourcesStruct requirement = requirements.get(i);
+            String requirementVariable = Util.fixEmpty(requirement.requiredVar);
+            if (requirementVariable == null) {
+                continue;
+            }
+            List<String> picked = new ArrayList<>();
+            if (picksPerRequirement != null && i < picksPerRequirement.size()) {
+                picked.addAll(picksPerRequirement.get(i));
+            } else if (requirement.required != null) {
+                for (LockableResource r : requirement.required) {
+                    picked.add(r.getName());
+                }
+            }
+            // environment variable names ignore case, so 'x' and 'X' are one variable
+            String key = result.keySet().stream()
+                    .filter(requirementVariable::equalsIgnoreCase)
+                    .findFirst()
+                    .orElse(requirementVariable);
+            LinkedHashMap<String, List<LockableResourceProperty>> resources =
+                    result.computeIfAbsent(key, k -> new LinkedHashMap<>());
+            for (String name : picked) {
+                if (lockedResources.containsKey(name)) {
+                    resources.put(name, lockedResources.get(name));
+                }
+            }
+        }
+        return result;
     }
 
     /** Builds lock environment variables with indexed labels and a first-resource label alias. */

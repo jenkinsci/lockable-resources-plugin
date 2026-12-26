@@ -607,6 +607,23 @@ lock(
 echo 'Finish'
 ```
 
+Each `extra` entry can set its own `variable`, which receives the resources picked for that entry.
+The lock step's `variable` still receives all of them, and wins when both use the same name. Like the
+lock step's variable, it also sets the indexed variables (`SERVER0`, `SERVER0_LABELS` and the resource
+properties). Unless distinct resources are required, two entries can pick the same resource, and then
+both variables name it.
+
+```groovy
+lock(
+  extra: [
+    [label: 'server', quantity: 1, variable: 'SERVER'],
+    [label: 'client', quantity: 2, variable: 'CLIENTS']
+  ]
+) {
+  echo "Connecting ${env.CLIENTS} to ${env.SERVER}"
+}
+```
+
 More examples are [here](src/doc/examples/readme.md).
 
 ----
