@@ -1773,6 +1773,75 @@ public class LockableResourcesManager extends GlobalConfiguration {
     }
 
     // ---------------------------------------------------------------------------
+    /** What the {@code unlock} step did with one resource name. */
+    @Restricted(NoExternalUse.class)
+    public enum EarlyUnlockResult {
+        /** Released: only the enclosing lock blocks of the step held it. */
+        RELEASED,
+        /** Not held by any lock block that encloses the step (or not locked, or does not exist). */
+        NOT_HELD,
+        /** An enclosing lock block holds it, but a lock block of another build holds it too. */
+        SHARED_WITH_ANOTHER_BUILD,
+        /** An enclosing lock block holds it, but another lock block of this build holds it too. */
+        HELD_BY_ANOTHER_BLOCK
+    }
+
+    /**
+     * Releases the named resources for the {@code unlock} step, before the lock blocks that took them
+     * end. A resource is released only when every holder entry it has belongs to one of {@code
+     * enclosingEntries}, the holder entries of the lock blocks that enclose the step. So a resource
+     * held by a lock block in another parallel branch, by another build, by a block of an older plugin
+     * version (no holder entry), or waiting for its release delay after its block ended, is left
+     * alone.
+     *
+     * @return the result for each name, in the given order
+     */
+    @NonNull
+    @Restricted(NoExternalUse.class)
+    public Map<String, EarlyUnlockResult> unlockEnclosingHolds(
+            @NonNull List<String> resourceNames, @NonNull Run<?, ?> build, @NonNull Set<String> enclosingEntries) {
+        String buildId = build.getExternalizableId();
+        Map<String, EarlyUnlockResult> results = new LinkedHashMap<>();
+        List<LockableResource> toRelease = new ArrayList<>();
+        synchronized (syncResources) {
+            for (String name : resourceNames) {
+                if (results.containsKey(name)) {
+                    continue;
+                }
+                LockableResource r = fromName(name);
+                List<String> holders = r == null ? List.of() : r.getShareHolders();
+                if (r == null || holders.stream().noneMatch(enclosingEntries::contains)) {
+                    results.put(name, EarlyUnlockResult.NOT_HELD);
+                } else if (holders.stream()
+                        .anyMatch(e ->
+                                !LockableResource.buildIdOfShareHolderEntry(e).equals(buildId))) {
+                    results.put(name, EarlyUnlockResult.SHARED_WITH_ANOTHER_BUILD);
+                } else if (!enclosingEntries.containsAll(holders)) {
+                    results.put(name, EarlyUnlockResult.HELD_BY_ANOTHER_BLOCK);
+                } else if (!build.equals(r.getBuild())) {
+                    // defensive: every holder entry is ours, so the primary build is this build
+                    results.put(name, EarlyUnlockResult.NOT_HELD);
+                } else {
+                    results.put(name, EarlyUnlockResult.RELEASED);
+                    toRelease.add(r);
+                    // tell the block end that this block's resource is already released
+                    LockedResourcesBuildAction buildAction = LockedResourcesBuildAction.findAndInitAction(build);
+                    for (String entry : holders) {
+                        buildAction.markReleasedEarly(entry, r.getName());
+                    }
+                }
+            }
+            if (!toRelease.isEmpty()) {
+                freeAndProceed(toRelease, build);
+            }
+        }
+        if (!toRelease.isEmpty()) {
+            scheduleQueueMaintenance();
+        }
+        return results;
+    }
+
+    // ---------------------------------------------------------------------------
     public void unlockNames(@Nullable List<String> resourceNamesToUnLock, Run<?, ?> build) {
 
         // make sure there is a list of resource names to unlock
