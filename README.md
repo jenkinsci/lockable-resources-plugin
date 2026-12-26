@@ -212,6 +212,24 @@ unclassified:
     failFastOnInsufficientResources: true
 ```
 
+#### Wait for a label that no resource has yet
+
+By default, a `lock` step on a label that no resource in the selected group has
+fails right away. If your resources are created on demand, for example by another
+job, and the pool can be empty for a while, enable
+**Wait for a label that no resource has yet, instead of failing** under
+**Manage Jenkins > System > Lockable Resources Manager**. The step then waits
+until a resource with that label is added. A mistyped label also waits, so use
+`timeoutForAllocateResource` to limit the wait. With `skipIfLocked`, the step
+skips its body instead. Freestyle jobs, locks on a remote server (`serverId`)
+and `lockNode` are not affected. Configuration as Code uses:
+
+```yaml
+unclassified:
+  lockableResourcesManager:
+    waitForMissingLabels: true
+```
+
 #### Distinct resources across overlapping selectors
 
 By default, resources selected by one entry may also satisfy another entry in

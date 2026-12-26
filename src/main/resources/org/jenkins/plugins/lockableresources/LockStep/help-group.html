@@ -3,7 +3,9 @@
   resources configured before groups were introduced. Labels remain capabilities and
   are matched within the selected group. Named resources must belong to the group.
   An unknown group or a group with no matching resources fails; occupied matching
-  resources wait without falling back to another group.
+  resources wait without falling back to another group. When the global option
+  <em>Wait for a label that no resource has yet</em> is enabled, a label with no
+  matching resource in the group waits instead.
   With a nonblank group and no resource, label, or extra selector, select the whole
   group: quantity zero means all members and a positive quantity selects that many.
 </div>

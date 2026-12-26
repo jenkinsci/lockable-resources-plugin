@@ -169,6 +169,12 @@ class ConfigurationAsCodeTest {
     }
 
     @Test
+    @ConfiguredWithCode("configuration-as-code-wait-for-missing-labels.yml")
+    void should_support_wait_for_missing_labels_via_casc(JenkinsConfiguredWithCodeRule r) {
+        assertTrue(LockableResourcesManager.get().isWaitForMissingLabels());
+    }
+
+    @Test
     @ConfiguredWithCode("configuration-as-code-remote.yml")
     void should_support_remote_server_side_config_via_casc(JenkinsConfiguredWithCodeRule r) {
         LockableResourcesManager LRM = LockableResourcesManager.get();
