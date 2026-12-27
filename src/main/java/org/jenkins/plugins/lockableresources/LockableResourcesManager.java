@@ -88,6 +88,16 @@ public class LockableResourcesManager extends GlobalConfiguration {
 
     private final transient Cache<Long, List<LockableResource>> cachedCandidates =
             CacheBuilder.newBuilder().expireAfterWrite(5, TimeUnit.MINUTES).build();
+    /**
+     * Names of the resources {@link #tryQueue} picked for each Freestyle or matrix configuration queue item
+     * in its last successful round, by queue item id. The build locks exactly these when it starts (see
+     * {@link #takePickedResourceNames}). Each round that gets the resources writes the entry again, so the
+     * build always uses its last successful round. Entries of items that leave the queue without starting
+     * expire after five minutes.
+     */
+    private final transient Cache<Long, List<String>> pickedForQueueItem =
+            CacheBuilder.newBuilder().expireAfterWrite(5, TimeUnit.MINUTES).build();
+
     private static final Logger LOGGER = Logger.getLogger(LockableResourcesManager.class.getName());
 
     /**
@@ -1132,6 +1142,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
         try {
             systemGroovyScript = requiredResources.getResourceMatchScript();
         } catch (Descriptor.FormException x) {
+            pickedForQueueItem.invalidate(queueItemId);
             throw new ExecutionException(x);
         }
         boolean candidatesByScript = (systemGroovyScript != null);
@@ -1173,10 +1184,12 @@ public class LockableResourcesManager extends GlobalConfiguration {
                     validateGroup(named.getName(), null, requiredResources.getGroup());
                 }
             } catch (IllegalArgumentException e) {
+                pickedForQueueItem.invalidate(queueItemId);
                 unqueueTask(queueItemId);
                 throw new ExecutionException(e);
             }
             if (!checkCurrentResourcesStatus(selected, queueItemProject, queueItemId, log)) {
+                pickedForQueueItem.invalidate(queueItemId);
                 // The project has another buildable item waiting -> bail out
                 log.log(
                         Level.FINEST,
@@ -1216,6 +1229,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                         Level.FINEST,
                         "{0} found {1} resource(s) to queue. Waiting for correct amount: {2}.",
                         new Object[] {queueItemProject, selected.size(), required_amount});
+                pickedForQueueItem.invalidate(queueItemId);
                 // just to be sure, clean up
                 for (LockableResource x : this.resources) {
                     if (x.getQueueItemProject() != null
@@ -1227,8 +1241,23 @@ public class LockableResourcesManager extends GlobalConfiguration {
             for (LockableResource rsc : selected) {
                 rsc.setQueued(queueItemId, queueItemProject);
             }
+            pickedForQueueItem.put(queueItemId, getResourcesNames(selected));
         }
         return selected;
+    }
+
+    // ---------------------------------------------------------------------------
+    /**
+     * Returns the names of the resources {@link #tryQueue} picked for a Freestyle or matrix configuration
+     * queue item when it last
+     * passed the lock check, and forgets them. Returns {@code null} when nothing is recorded for the item, for
+     * example when it picked named resources without a quantity, which the build takes from its job
+     * configuration.
+     */
+    @CheckForNull
+    @Restricted(NoExternalUse.class)
+    public List<String> takePickedResourceNames(long queueItemId) {
+        return pickedForQueueItem.asMap().remove(queueItemId);
     }
 
     // ---------------------------------------------------------------------------
