@@ -498,7 +498,9 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
      * {@code onCancelDelay} seconds when the build was aborted. {@code queuedAtMillis} is the time the
      * lock request was queued, {@link #NOT_QUEUED} when the resources were acquired without waiting in
      * the queue, or {@code 0} when it is unknown. The "Lock acquired" log line reports the wait time
-     * computed from it (see {@link #formatWaitTime}).
+     * computed from it (see {@link #formatWaitTime}). When the body cannot be started once the build is
+     * known, the resources of the block are freed and the step fails. The failure is not rethrown,
+     * because this may run inside the unlock of another build.
      */
     @SuppressFBWarnings(value = "REC_CATCH_EXCEPTION", justification = "not sure which exceptions might be catch.")
     @Restricted(NoExternalUse.class)
@@ -514,11 +516,18 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
             long queuedAtMillis) {
         Run<?, ?> build;
         FlowNode node;
-        PrintStream logger;
         try {
             build = context.get(Run.class);
             node = context.get(FlowNode.class);
-            logger = context.get(TaskListener.class).getLogger();
+        } catch (Exception e) {
+            // without the build the resources cannot be freed here; they are freed when the build ends
+            context.onFailure(e);
+            return;
+        }
+
+        List<String> resourceNames = new ArrayList<>(lockedResources.keySet());
+        try {
+            PrintStream logger = context.get(TaskListener.class).getLogger();
             DateFormat format = LockableResource.createTimestampFormat();
             String timestamp = format.format(new Date());
             String message = "Lock acquired on [" + resourceDescription + "] at " + timestamp + " "
@@ -527,15 +536,13 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                 message += ", resources: " + formatResourceNames(lockedResources.keySet());
             }
             LockableResourcesManager.printLogs(message, Level.FINE, LOGGER, logger);
-        } catch (Exception e) {
-            context.onFailure(e);
-            return;
-        }
-
-        try {
-            List<String> resourceNames = new ArrayList<>(lockedResources.keySet());
             logAcquired(build, resourceNames, resourceDescription, shareHolderEntry, shareId);
-            PauseAction.endCurrentPause(node);
+            try {
+                PauseAction.endCurrentPause(node);
+            } catch (IOException e) {
+                // only records when the wait ended; the lock is already taken, so start the body anyway
+                LOGGER.log(Level.WARNING, "Could not record the end of the wait for " + resourceDescription, e);
+            }
             BodyInvoker bodyInvoker = context.newBodyInvoker()
                     .withCallback(new Callback(
                             resourceNames,
@@ -572,9 +579,11 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                         }));
             }
             bodyInvoker.start();
-        } catch (IOException | InterruptedException e) {
-            LOGGER.warning("proceed done with failure " + resourceDescription);
-            throw new RuntimeException(e);
+        } catch (Exception e) {
+            // The resources are locked for this build already. Free them and fail the step instead of
+            // throwing: this may run inside the unlock of another build, which must not fail because of it.
+            LOGGER.log(Level.WARNING, "Could not start the lock body for " + resourceDescription, e);
+            new Callback(resourceNames, resourceDescription, shareHolderEntry, shareId, 0, 0).onFailure(context, e);
         }
     }
 
