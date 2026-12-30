@@ -8,7 +8,10 @@ package org.jenkins.plugins.lockableresources.queue;
 import edu.umd.cs.findbugs.annotations.NonNull;
 import hudson.EnvVars;
 import hudson.Extension;
+import hudson.Launcher;
 import hudson.model.AbstractBuild;
+import hudson.model.BuildListener;
+import hudson.model.Environment;
 import hudson.model.Job;
 import hudson.model.Result;
 import hudson.model.Run;
@@ -23,7 +26,9 @@ import java.util.stream.Collectors;
 import org.jenkins.plugins.lockableresources.LockableResource;
 import org.jenkins.plugins.lockableresources.LockableResourceProperty;
 import org.jenkins.plugins.lockableresources.LockableResourcesManager;
+import org.jenkins.plugins.lockableresources.Messages;
 import org.jenkins.plugins.lockableresources.actions.GroupLockFailureAction;
+import org.jenkins.plugins.lockableresources.actions.LockFailureAction;
 import org.jenkins.plugins.lockableresources.actions.ResourceVariableNameAction;
 
 @Extension
@@ -66,11 +71,33 @@ public class LockRunListener extends RunListener<Run<?, ?>> {
                 }
 
                 if (resources != null) {
-                    if (resources.requiredNumber != null
+                    // same choice as LockableResourcesQueueTaskDispatcher.canRun: tryQueue picked the resources
+                    // for these, queue() took the named ones for the others
+                    int resourceNumber;
+                    try {
+                        resourceNumber = Integer.parseInt(resources.requiredNumber);
+                    } catch (NumberFormatException e) {
+                        resourceNumber = 0;
+                    }
+                    if (resourceNumber > 0
                             || !resources.label.isEmpty()
                             || resources.isGroupOnly()
                             || resources.getResourceMatchScriptText() != null) {
-                        required.addAll(lrm.getResourcesFromProject(proj.getFullName()));
+                        // Lock what the queue picked for this item. Another lock may have taken it since, so
+                        // look it up by name and let lock() refuse it rather than lock whatever is left.
+                        List<String> picked = lrm.takePickedResourceNames(build.getQueueId());
+                        if (picked == null) {
+                            required.addAll(lrm.getResourcesFromProject(proj.getFullName()));
+                        } else {
+                            for (String name : picked) {
+                                LockableResource r = lrm.fromName(name);
+                                if (r == null) {
+                                    failLock(lrm, proj, picked, build, listener);
+                                    return;
+                                }
+                                required.add(r);
+                            }
+                        }
                     } else {
                         required.addAll(resources.required);
                     }
@@ -117,7 +144,7 @@ public class LockRunListener extends RunListener<Run<?, ?>> {
                             build.addAction(new ResourceVariableNameAction(envsToSet));
                         }
                     } else {
-                        reportLockFailure(lrm, proj, required, build, listener);
+                        failLock(lrm, proj, required, build, listener);
                     }
                 }
             }
@@ -135,17 +162,31 @@ public class LockRunListener extends RunListener<Run<?, ?>> {
         build.setResult(Result.FAILURE);
     }
 
+    private static void failLock(
+            LockableResourcesManager lrm, Job<?, ?> project, List<?> required, Run<?, ?> build, TaskListener listener) {
+        reportLockFailure(lrm, project, required, build, listener);
+        build.addAction(new LockFailureAction());
+        build.setResult(Result.FAILURE);
+    }
+
     private static void reportLockFailure(
-            LockableResourcesManager lrm,
-            Job<?, ?> project,
-            List<LockableResource> required,
-            Run<?, ?> build,
-            TaskListener listener) {
+            LockableResourcesManager lrm, Job<?, ?> project, List<?> required, Run<?, ?> build, TaskListener listener) {
         for (LockableResource resource : lrm.getResourcesFromProject(project.getFullName())) {
             resource.unqueue();
         }
         listener.getLogger().printf("%s failed to lock %s%n", LOG_PREFIX, required);
         LOGGER.warning(build.getFullDisplayName() + " failed to lock " + required);
+    }
+
+    @Override
+    public Environment setUpEnvironment(AbstractBuild build, Launcher launcher, BuildListener listener)
+            throws IOException, InterruptedException, Run.RunnerAbortedException {
+        // Runs before checkout and build steps, for matrix configurations too.
+        if (build.getAction(LockFailureAction.class) != null) {
+            listener.error(Messages.error_lockFailedBeforeBuild());
+            throw new Run.RunnerAbortedException();
+        }
+        return super.setUpEnvironment(build, launcher, listener);
     }
 
     @Override
