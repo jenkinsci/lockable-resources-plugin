@@ -31,6 +31,13 @@ public class LockedResourcesBuildAction implements Action {
     @GuardedBy("resourcesInUse")
     private List<String> resourcesInUse;
 
+    /**
+     * Resources recorded by plugin versions up to 1301, read from old {@code build.xml} files.
+     * Never filled for new builds; copied on save so the old data is kept.
+     */
+    @CheckForNull
+    private List<ResourcePOJO> lockedResources;
+
     public LockedResourcesBuildAction() {
         this.logs = new ArrayList<>();
         this.resourcesInUse = new ArrayList<>();
@@ -161,6 +168,15 @@ public class LockedResourcesBuildAction implements Action {
         }
     }
 
+    /**
+     * Resources recorded by plugin versions up to 1301. Empty for builds run with newer versions.
+     */
+    @Restricted(NoExternalUse.class)
+    public List<ResourcePOJO> getLegacyResources() {
+        List<ResourcePOJO> legacy = lockedResources;
+        return legacy == null ? Collections.emptyList() : Collections.unmodifiableList(legacy);
+    }
+
     @Exported(name = "resourcesInUse")
     @Restricted(NoExternalUse.class)
     public List<String> getReadOnlyResourcesInUse() {
@@ -188,6 +204,9 @@ public class LockedResourcesBuildAction implements Action {
                 synchronized (other.resourcesInUse) {
                     this.resourcesInUse.addAll(other.resourcesInUse);
                 }
+            }
+            if (other.lockedResources != null && !other.lockedResources.isEmpty()) {
+                this.lockedResources = new ArrayList<>(other.lockedResources);
             }
         }
     }
@@ -281,6 +300,42 @@ public class LockedResourcesBuildAction implements Action {
         @Restricted(NoExternalUse.class)
         public Date getTimeStamp() {
             return new Date(this.timeStamp);
+        }
+    }
+
+    /** A resource as recorded by plugin versions up to 1301. */
+    @Restricted(NoExternalUse.class)
+    public static class ResourcePOJO {
+
+        private String name;
+        private String description;
+        private int count;
+
+        public ResourcePOJO(String name, String description, int count) {
+            this.name = name;
+            this.description = description;
+            this.count = count;
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public String getDescription() {
+            return description;
+        }
+
+        /** How many times the build locked the resource. */
+        public int getCounter() {
+            return count;
+        }
+
+        /** Versions before 1212 did not record the count; each such entry was one lock. */
+        protected Object readResolve() {
+            if (count <= 0) {
+                count = 1;
+            }
+            return this;
         }
     }
 }

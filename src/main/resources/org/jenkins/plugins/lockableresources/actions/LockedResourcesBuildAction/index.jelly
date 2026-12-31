@@ -91,6 +91,30 @@ THE SOFTWARE.
             </tbody>
           </table>
       </div>
+      <!-- data written by plugin versions up to 1301, which kept only a count per resource -->
+      <j:if test="${!empty(it.legacyResources)}">
+        <h2>${%legacy.title}</h2>
+        <div class="table-responsive">
+          <table class="jenkins-table sortable" id="legacy-lockable-resources-by-build">
+            <thead>
+              <tr>
+                <th>${%table.column.name}</th>
+                <th>${%legacy.column.description}</th>
+                <th>${%legacy.column.count}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <j:forEach var="res" items="${it.legacyResources}">
+                <tr>
+                  <td>${res.name}</td>
+                  <td>${res.description}</td>
+                  <td>${res.counter}</td>
+                </tr>
+              </j:forEach>
+            </tbody>
+          </table>
+        </div>
+      </j:if>
     </l:main-panel>
   </l:layout>
 </j:jelly>
