@@ -20,7 +20,6 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
-import jenkins.model.Jenkins;
 import org.jenkinsci.plugins.workflow.steps.Step;
 import org.jenkinsci.plugins.workflow.steps.StepContext;
 import org.jenkinsci.plugins.workflow.steps.StepDescriptor;
@@ -334,9 +333,7 @@ public class LockStep extends Step implements Serializable {
                 @QueryParameter String resource,
                 @QueryParameter String label,
                 @AncestorInPath Item item) {
-            return Jenkins.get()
-                    .getDescriptorByType(RequiredResourcesProperty.DescriptorImpl.class)
-                    .doCheckGroup(value, resource, label, item);
+            return LockStepResource.DescriptorImpl.checkGroup(value, resource, label, item);
         }
 
         @Override
@@ -505,7 +502,10 @@ public class LockStep extends Step implements Serializable {
         for (LockStepResource selector : getResources()) {
             selector.validate(allowEmptyOrNullValues);
             if (selector.candidates == null) {
-                lrm.validateGroup(selector.resource, selector.label, selector.getGroup());
+                // with the wait option a resource with this label may still be added; the group is checked above
+                if (selector.label == null || !lrm.isWaitForMissingLabels()) {
+                    lrm.validateGroup(selector.resource, selector.label, selector.getGroup());
+                }
             } else if (selector.quantity <= 0) {
                 // without a quantity, candidates are locked like named resources
                 for (String name : selector.candidates) {
