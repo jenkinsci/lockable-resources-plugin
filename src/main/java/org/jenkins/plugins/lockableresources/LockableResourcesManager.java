@@ -20,6 +20,7 @@ import hudson.init.Terminator;
 import hudson.model.Cause;
 import hudson.model.Descriptor;
 import hudson.model.Run;
+import hudson.model.listeners.ItemListener;
 import hudson.model.listeners.SaveableListener;
 import hudson.util.FormValidation;
 import java.io.IOException;
@@ -220,6 +221,12 @@ public class LockableResourcesManager extends GlobalConfiguration {
 
     private transient volatile AtomicBoolean savePending;
     private transient volatile ScheduledExecutorService saveExecutor;
+
+    /**
+     * Set when Jenkins begins to shut down, before the running Pipelines are paused. From then on no local queued
+     * lock request is started, see {@link #getNextQueuedContext()} and {@link #admitJoinableContexts()}.
+     */
+    private transient volatile boolean shuttingDown;
 
     /** Single scheduled timeout task. Guarded by {@link #syncResources}. */
     private transient ScheduledFuture<?> nextTimeoutTask;
@@ -2107,6 +2114,14 @@ public class LockableResourcesManager extends GlobalConfiguration {
             return null;
         }
 
+        if (shuttingDown) {
+            // The Pipelines are paused for the shutdown, so the body of a waiting build can not start any
+            // more. The build would hold the resources after the restart, but never run its lock block.
+            // Keep the requests queued; FreeDeadJobs processes the queue once jobs are loaded again.
+            LOGGER.fine("Jenkins is shutting down, the queue is processed after the restart");
+            return null;
+        }
+
         LOGGER.fine("current queue size: " + this.queuedContexts.size());
         LOGGER.finest("current queue: " + this.queuedContexts);
         List<QueuedContextStruct> toRemove = new ArrayList<>();
@@ -2557,6 +2572,11 @@ public class LockableResourcesManager extends GlobalConfiguration {
      */
     @Restricted(NoExternalUse.class)
     public void admitJoinableContexts() {
+        if (shuttingDown) {
+            // As in getNextQueuedContext(): the Pipeline of a queued request may be paused already, so it
+            // could hold a share after the restart without ever running its lock block. It joins after the restart.
+            return;
+        }
         synchronized (syncResources) {
             boolean admitted = true;
             while (admitted) {
@@ -4078,6 +4098,23 @@ public class LockableResourcesManager extends GlobalConfiguration {
     private static boolean areJobsLoaded() {
         Jenkins j = Jenkins.getInstanceOrNull();
         return j == null || j.getInitLevel().compareTo(InitMilestone.JOB_LOADED) >= 0;
+    }
+
+    // ---------------------------------------------------------------------------
+    /**
+     * Marks the manager as shutting down. Jenkins calls {@link ItemListener#onBeforeShutdown()} before it
+     * runs the terminators, so before workflow-cps pauses the running Pipelines.
+     */
+    @Extension
+    @Restricted(NoExternalUse.class)
+    public static final class ShutdownListener extends ItemListener {
+        @Override
+        public void onBeforeShutdown() {
+            LockableResourcesManager lrm = GlobalConfiguration.all().get(LockableResourcesManager.class);
+            if (lrm != null) {
+                lrm.shuttingDown = true;
+            }
+        }
     }
 
     // ---------------------------------------------------------------------------
