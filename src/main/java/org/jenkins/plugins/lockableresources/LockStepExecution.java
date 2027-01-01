@@ -809,7 +809,10 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                         this.resourceDescription);
             } else {
                 LockedResourcesBuildAction.addLog(build, this.resourceNames, "released", this.resourceDescription);
-                lrm.unlockNames(this.resourceNames, build);
+                // a null build would unlock the resources from whatever build holds them
+                if (build != null) {
+                    lrm.unlockNames(this.resourceNames, build);
+                }
             }
             DateFormat format = LockableResource.createTimestampFormat();
             String message;

@@ -1856,7 +1856,14 @@ public class LockableResourcesManager extends GlobalConfiguration {
     }
 
     // ---------------------------------------------------------------------------
-    public void unlockNames(@Nullable List<String> resourceNamesToUnLock, Run<?, ?> build) {
+    /**
+     * Unlocks the resources with the given names.
+     *
+     * @param build the build that holds the resources; only resources held by it are unlocked. When
+     *     {@code null}, each resource is unlocked from the build that holds it (see {@link
+     *     #unlockResources(List, Run)}).
+     */
+    public void unlockNames(@Nullable List<String> resourceNamesToUnLock, @Nullable Run<?, ?> build) {
 
         // make sure there is a list of resource names to unlock
         if (resourceNamesToUnLock == null || resourceNamesToUnLock.isEmpty()) {
@@ -1868,31 +1875,41 @@ public class LockableResourcesManager extends GlobalConfiguration {
     }
 
     // ---------------------------------------------------------------------------
+    /**
+     * Explicit unlock (UI, API, steal, recycle): unlocks each resource from the build that holds it,
+     * ends a pending release delay, and hands the resources to the next waiting builds. The same as
+     * {@link #unlockResources(List, Run)} with a {@code null} build.
+     */
     public void unlockResources(List<LockableResource> resourcesToUnLock) {
-        if (resourcesToUnLock == null || resourcesToUnLock.isEmpty()) {
-            return;
-        }
-        Run<?, ?> build = resourcesToUnLock.get(0).getBuild();
-        synchronized (syncResources) {
-            // an explicit unlock (UI, API, steal, recycle) also ends a pending release delay right away
-            List<LockableResource> toBeRemoved = new ArrayList<>();
-            for (LockableResource resource : resourcesToUnLock) {
-                if (resource.isReleaseDelayed() && releaseResource(resource, resource.getBuildExternalizableId())) {
-                    toBeRemoved.add(resource);
-                }
-            }
-            this.resources.removeAll(toBeRemoved);
-        }
-        unlockResources(resourcesToUnLock, build);
+        unlockResources(resourcesToUnLock, null);
     }
 
     // ---------------------------------------------------------------------------
-    public void unlockResources(List<LockableResource> resourcesToUnLock, Run<?, ?> build) {
+    /**
+     * Unlocks the given resources and hands them to the next waiting builds.
+     *
+     * @param build the build that holds the resources; resources held by another build are left
+     *     alone. When {@code null} (like {@code unlock(resources, null)} before version 1309), each
+     *     resource is unlocked from the build that holds it, and a pending release delay ends.
+     */
+    public void unlockResources(List<LockableResource> resourcesToUnLock, @Nullable Run<?, ?> build) {
         if (resourcesToUnLock == null || resourcesToUnLock.isEmpty()) {
             return;
         }
         synchronized (syncResources) {
-            this.freeResources(resourcesToUnLock, build);
+            if (build != null) {
+                this.freeResources(resourcesToUnLock, build);
+            } else {
+                endReleaseDelays(resourcesToUnLock);
+                Map<Run<?, ?>, List<LockableResource>> byHolder = new LinkedHashMap<>();
+                for (LockableResource resource : resourcesToUnLock) {
+                    Run<?, ?> holder = resource.getBuild();
+                    if (holder != null) {
+                        byHolder.computeIfAbsent(holder, k -> new ArrayList<>()).add(resource);
+                    }
+                }
+                byHolder.forEach((holder, held) -> this.freeResources(held, holder));
+            }
 
             while (proceedNextContext()) {
                 // process as many contexts as possible
@@ -1901,6 +1918,18 @@ public class LockableResourcesManager extends GlobalConfiguration {
             save();
         }
         scheduleQueueMaintenance();
+    }
+
+    // ---------------------------------------------------------------------------
+    /** Frees the resources that wait for their release delay. Must be called under {@link #syncResources}. */
+    private void endReleaseDelays(List<LockableResource> resourcesToUnLock) {
+        List<LockableResource> toBeRemoved = new ArrayList<>();
+        for (LockableResource resource : resourcesToUnLock) {
+            if (resource.isReleaseDelayed() && releaseResource(resource, resource.getBuildExternalizableId())) {
+                toBeRemoved.add(resource);
+            }
+        }
+        this.resources.removeAll(toBeRemoved);
     }
 
     private boolean proceedNextContext() {
