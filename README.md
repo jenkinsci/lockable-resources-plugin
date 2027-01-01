@@ -148,6 +148,14 @@ used: These resources only exist as long as any running build is referencing
 them.
 To keep them, see [Keep resources that a build creates](#keep-resources-that-a-build-creates).
 
+A build that resumes after a Jenkins restart still holds the resources of the
+lock blocks it is inside. Jenkins saves the resources about one second after a
+change. If Jenkins stopped before that save, the resumed build creates its
+missing resources again when it resumes and locks them for its lock block. A
+build that started after the restart and took such a resource first keeps it,
+and the resumed build writes a warning to its log. A declared resource that the
+saved state shows as free is not locked again.
+
 Examples:
 
 #### Acquire lock
