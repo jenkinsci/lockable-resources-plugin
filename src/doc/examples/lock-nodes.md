@@ -183,3 +183,39 @@ lock(variable: 'locked_resources',
 ```
 
 Keep in mind, that `lock()` only helps when locks are consistently requested for resources.
+
+## Lock the current node with lockNode()
+
+With node mirroring enabled, every node has a lockable resource with the same name, and the `lockNode` step
+locks those resources. Inside a `node` block, `lockNode()` with no argument locks the node the build is running on.
+It is the same as `lockNode(env.NODE_NAME)`. In a Declarative Pipeline, call `lockNode()` inside a `script { }` block.
+
+```groovy
+node('node-client') {
+  prepareTests()
+  lockNode() {
+    // node-client stays locked until the block ends
+    startClientTest()
+  }
+}
+```
+
+To keep a node locked between two `node` blocks, for example between the setup and the test above, lock it by
+name around both blocks:
+
+```groovy
+lockNode('node-client') {
+  node(env.LOCKED_NODE) {
+    prepareTests()
+  }
+  // wait for the other nodes here
+  node(env.LOCKED_NODE) {
+    startClientTest()
+  }
+}
+```
+
+Do not call `lockNode()` inside a block that already locks the same node, such as
+`lockNode('node-client') { node(env.LOCKED_NODE) { lockNode() { ... } } }`. The inner step waits for the outer
+lock, and the build hangs. For the same node, use one order in all jobs: lock and then allocate, or allocate and
+then lock. Mixing the two orders can deadlock two builds.

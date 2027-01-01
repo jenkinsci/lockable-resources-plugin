@@ -665,6 +665,36 @@ lock(label: 'k8s-slot', quantity: 1) {
 }
 ```
 
+### Lock a node
+
+The `lockNode` step locks mirrored node resources only. Pass a node name, or a label and a quantity:
+
+```groovy
+lockNode('agent-1') {
+  node(env.LOCKED_NODE) {
+    // build steps
+  }
+}
+
+lockNode(label: 'hw-s7', quantity: 1) {
+  echo "Locked ${env.LOCKED_NODE}"
+}
+```
+
+Inside a `node` block, `lockNode()` with no name and no label locks the node the build is running on. It is the same as `lockNode(env.NODE_NAME)`. Outside a `node` block, and on the built-in node, which is not mirrored, the step fails. A name that is passed but empty, such as `lockNode('')` or an unset variable, also fails when no label is given either. In a Declarative Pipeline, call `lockNode()` inside a `script { }` block. With a name, or with no argument, the step locks one node and ignores `quantity`.
+
+```groovy
+node('setup') {
+  lockNode() {
+    // the current node stays locked until the block ends
+  }
+}
+```
+
+Do not call `lockNode()` inside a block that already locks the same node, such as `lockNode('agent-1') { node(env.LOCKED_NODE) { lockNode() { ... } } }`. The inner step waits for the outer lock, and the build hangs. For the same node, use one order in all jobs: lock and then allocate, or allocate and then lock. Mixing the two orders can deadlock two builds.
+
+Like every lock, this only holds back builds that also ask for the same lock. Jobs that do not call `lockNode` or `lock` can still run on the node.
+
 ----
 
 ## Remote lockable resources
