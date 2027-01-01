@@ -165,9 +165,22 @@ public class LockableResourcesManager extends GlobalConfiguration {
      */
     private final List<QueuedContextStruct> queuedContexts = new ArrayList<>();
 
-    /** In-memory lock statistics, counted since this manager was created (see {@link LockStatistics}). */
+    /** Lock statistics (see {@link LockStatistics}), saved as {@link #lockStatistics}. */
     private final transient LockStatisticsRecorder statisticsRecorder =
             new LockStatisticsRecorder(System.currentTimeMillis());
+
+    /**
+     * The lock statistics as written to the XML file, set by {@link #doSave()} and consumed by {@link
+     * #load()}. A field name that no released version uses: those have a transient {@code
+     * statisticsRecorder}, and XStream still reads XML into transient fields.
+     */
+    @CheckForNull
+    private LockStatisticsRecorder.Saved lockStatistics;
+
+    /** Read on each save and load, which are off the lock path, so tests can switch it. */
+    private static boolean isSaveStatisticsEnabled() {
+        return !SystemProperties.getBoolean(Constants.SYSTEM_PROPERTY_DISABLE_SAVE_STATISTICS);
+    }
 
     /**
      * Remote acquire requests waiting for resources. Transient: does not survive Jenkins restart
@@ -357,14 +370,34 @@ public class LockableResourcesManager extends GlobalConfiguration {
     public synchronized void load() {
         super.load();
         List<LockableResource> loaded = this.resources;
+        LockStatisticsRecorder.Saved savedStatistics = lockStatistics;
+        lockStatistics = null;
         if (loaded == null) {
             return;
         }
+        restoreStatistics(savedStatistics, loaded);
         for (LockableResource resource : loaded) {
             if (resource.getReleaseAt() > 0) {
                 releaseDelayPending = true;
                 return;
             }
+        }
+    }
+
+    /**
+     * Puts the lock statistics read from the XML file back into {@link #statisticsRecorder}, for the
+     * resources that exist. A resource that a build still holds goes on counting its hold from now.
+     */
+    private void restoreStatistics(
+            @CheckForNull LockStatisticsRecorder.Saved saved, @NonNull List<LockableResource> loaded) {
+        Map<String, Boolean> heldByBuild = new HashMap<>();
+        for (LockableResource resource : loaded) {
+            heldByBuild.put(resource.getName(), resource.getBuildExternalizableId() != null);
+        }
+        if (saved != null && isSaveStatisticsEnabled()) {
+            statisticsRecorder.restore(saved, heldByBuild, System.currentTimeMillis());
+        } else {
+            statisticsRecorder.retainOnly(heldByBuild.keySet());
         }
     }
 
@@ -2025,6 +2058,10 @@ public class LockableResourcesManager extends GlobalConfiguration {
             resourcesToLock.put(r.getName(), r.getProperties());
         }
         Long waitingSince = statisticsRecorder.stopWaiting(nextContext.getId());
+        if (waitingSince == null && nextContext.getQueuedAtMillis() > 0) {
+            // queued before a restart: the recorder does not know when, the saved queue entry does
+            waitingSince = nextContext.getQueuedAtMillis();
+        }
         if (waitingSince != null) {
             long waitMillis = System.currentTimeMillis() - waitingSince;
             for (LockableResource r : requiredResourceForNextContext) {
@@ -4245,10 +4282,13 @@ public class LockableResourcesManager extends GlobalConfiguration {
         getSavePending().set(false);
         synchronized (syncResources) {
             resourceGroups = getResourceGroups();
+            lockStatistics = isSaveStatisticsEnabled() ? statisticsRecorder.save() : null;
             try {
                 getConfigFile().write(this);
             } catch (IOException e) {
                 LOGGER.log(Level.WARNING, "Failed to save " + getConfigFile(), e);
+            } finally {
+                lockStatistics = null;
             }
         }
         SaveableListener.fireOnChange(this, getConfigFile());

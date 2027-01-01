@@ -959,7 +959,7 @@ public class LockableResource extends AbstractDescribableImpl<LockableResource> 
                 since != null ? since.getTime() : null);
     }
 
-    /** Lock statistics of this resource since the plugin started. */
+    /** Lock statistics of this resource (see {@link LockStatistics}). */
     @NonNull
     @Exported
     public LockStatistics getStats() {

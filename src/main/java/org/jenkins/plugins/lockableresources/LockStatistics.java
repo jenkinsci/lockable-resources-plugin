@@ -9,8 +9,15 @@ import org.kohsuke.stapler.export.Exported;
 import org.kohsuke.stapler.export.ExportedBean;
 
 /**
- * Lock statistics of one resource, counted in memory since {@link #getCountingSince()} (the start
- * of the plugin). Not persisted: a restart starts counting from zero again.
+ * Lock statistics of one resource, counted since {@link #getCountingSince()} (the first start of the
+ * plugin with these statistics). They are saved with the resources, so they survive a restart, unless
+ * the {@code org.jenkins.plugins.lockableresources.DISABLE_SAVE_STATISTICS} system property is true.
+ * They are dropped when the resource is deleted.
+ *
+ * <p>Across a restart: a hold of a build that still holds the resource after the restart goes on, and
+ * its time is counted from the restart, so the time Jenkins was down is not counted. Any other hold
+ * that was open (a remote lock, which does not survive a restart) is counted as ended, and its time is
+ * not added. A queue wait that spans a restart is counted from when the lock step was queued.
  *
  * <p>A hold is counted when it starts ({@link #getLockCount()}) and when it ends ({@link
  * #getUnlockCount()}, {@link #getTotalLockMillis()}). Holds that started before the counting began

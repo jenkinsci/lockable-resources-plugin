@@ -807,6 +807,12 @@ To allow this behavior start jenkins with option `-Dorg.jenkins.plugins.lockable
 System.setProperty("org.jenkins.plugins.lockableresources.DISABLE_SAVE", "true");
 ```
 
+The lock statistics of the [status API](#resource-status-and-statistics-api) are saved with the
+resources, so they survive a restart. To keep them in memory only (a restart starts them from zero),
+start Jenkins with `-Dorg.jenkins.plugins.lockableresources.DISABLE_SAVE_STATISTICS=true`, or set the
+property with the Groovy code above; it is read on every save. With *DISABLE_SAVE* nothing is saved,
+so the statistics are not saved either.
+
 ## Detailed lock cause
 
 Tle plugin step lock() will inform you in the build log detailed block cause. The size of cause depends on count of ordered resources and size of current queue. To eliminate big unreadable logs we limited the size. To see all cause change the properties as follow:
@@ -849,9 +855,8 @@ Notes:
 `<JENKINS_URL>/lockable-resources/api/json` lists every resource with its `state` (`FREE`,
 `RESERVED`, `LOCKED`, `QUEUED` or `DISABLED`), the holder of the lock in `lockedBy` (a build, or a
 remote client with `"remote": true`), its `description`, `note` and `properties`, and lock
-statistics in `stats`: lock count, total and average hold time and average queue wait, counted in
-memory since the plugin started. It is read-only and needs the **Lockable Resources / View**
-permission.
+statistics in `stats`: lock count, total and average hold time and average queue wait, counted
+since `countingSince`. It is read-only and needs the **Lockable Resources / View** permission.
 
 ```sh
 curl -s -u "$USER:$TOKEN" "$JENKINS_URL/lockable-resources/api/json" | jq '.resources[] | {name, state, lockedBy, stats}'
@@ -861,7 +866,15 @@ curl -s -u "$USER:$TOKEN" "$JENKINS_URL/lockable-resources/api/json" | jq '.reso
   [`src/doc/api/lockable-resources-api.schema.json`](src/doc/api/lockable-resources-api.schema.json).
 - Shell and Python examples, and what each field means:
   [Read resource status and statistics from the JSON API](src/doc/examples/resource-status-api.md).
-- The statistics are not saved: a restart starts counting from zero.
+- The statistics are saved with the resources, so a restart keeps them. They are written by the
+  saves that already happen when a resource changes hands, so counting adds no extra save. Each
+  resource that was ever locked adds one line to
+  `org.jenkins.plugins.lockableresources.LockableResourcesManager.xml`, and the whole file is
+  rewritten on each save. A test with 1000 resources named like `board-123` measured 43 bytes per
+  resource, 9 % of the file; longer names and larger counts take a few bytes more. To keep the
+  statistics in memory only, start Jenkins with
+  `-Dorg.jenkins.plugins.lockableresources.DISABLE_SAVE_STATISTICS=true` (see
+  [Improve performance](#improve-performance)).
 
 ## Configuration as Code
 

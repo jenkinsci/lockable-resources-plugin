@@ -104,7 +104,7 @@
       "else": { "properties": { "build": { "type": "string" }, "clientId": { "type": "null" } } }
     },
     "stats": {
-      "description": "Counted in memory since countingSince (plugin start). Not persisted; a restart starts from zero.",
+      "description": "Counted since countingSince. Saved with the resources, so a restart keeps them; dropped when the resource is deleted.",
       "type": "object",
       "required": [
         "lockCount",
