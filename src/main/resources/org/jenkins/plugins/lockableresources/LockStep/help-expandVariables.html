@@ -1,0 +1,18 @@
+<div>
+  <p>
+    When checked, <code>${NAME}</code> and <code>${env.NAME}</code> in the resource name, the label and the
+    candidates, also in the extra resources, are replaced with the value of the environment variable
+    <code>NAME</code> when the step starts. A variable that is not set is left as it is. Unchecked (default),
+    the names and labels are used as written.
+  </p>
+  <p>
+    Use it in the <code>options</code> of a Declarative <code>matrix</code>, with the value in single quotes:
+    <code>lock(label: 'LOCK_${PLATFORM}', expandVariables: true)</code>. A double-quoted
+    <code>"LOCK_${PLATFORM}"</code> does not work there, because Declarative builds the text before the axis
+    values are set.
+  </p>
+  <p>
+    A value used in a label must not contain whitespace, quotes or label operators
+    (<code>&amp; | ! ( ) &lt; &gt;</code> or a trailing <code>-</code>); the step fails otherwise.
+  </p>
+</div>

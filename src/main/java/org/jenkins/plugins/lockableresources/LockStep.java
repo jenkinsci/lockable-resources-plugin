@@ -4,6 +4,7 @@ import edu.umd.cs.findbugs.annotations.CheckForNull;
 import edu.umd.cs.findbugs.annotations.NonNull;
 import edu.umd.cs.findbugs.annotations.Nullable;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+import hudson.EnvVars;
 import hudson.Extension;
 import hudson.ExtensionList;
 import hudson.model.AutoCompletionCandidates;
@@ -11,6 +12,7 @@ import hudson.model.Item;
 import hudson.model.TaskListener;
 import hudson.util.FormValidation;
 import hudson.util.ListBoxModel;
+import java.io.PrintStream;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -18,7 +20,10 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.jenkinsci.plugins.workflow.steps.Step;
 import org.jenkinsci.plugins.workflow.steps.StepContext;
@@ -34,6 +39,12 @@ public class LockStep extends Step implements Serializable {
     private static final Logger LOG = Logger.getLogger(LockStep.class.getName());
 
     private static final long serialVersionUID = -953609907239674360L;
+
+    /** A {@code ${NAME}} or {@code ${env.NAME}} reference, see {@link #expandVariables}. */
+    private static final Pattern VARIABLE_REFERENCE = Pattern.compile("\\$\\{(?:env\\.)?([A-Za-z_][A-Za-z0-9_]*)}");
+
+    /** Characters that would change a label expression if a variable value brought them in. */
+    private static final Pattern LABEL_OPERATOR = Pattern.compile("[\\s&|!()<>\"']");
 
     private String group;
 
@@ -58,6 +69,7 @@ public class LockStep extends Step implements Serializable {
     }
 
     @CheckForNull
+    @SuppressFBWarnings(value = "PA_PUBLIC_PRIMITIVE_ATTRIBUTE", justification = "Preserve API compatibility.")
     public String resource = null;
 
     @CheckForNull
@@ -157,6 +169,14 @@ public class LockStep extends Step implements Serializable {
      */
     @SuppressFBWarnings(value = "PA_PUBLIC_PRIMITIVE_ATTRIBUTE", justification = "Same style as the other fields.")
     public boolean keepResource = false;
+
+    /**
+     * When true, {@code ${NAME}} and {@code ${env.NAME}} in the resource names, labels and candidates of this
+     * step, {@link #extra} included, are replaced with the value of the environment variable NAME when the step
+     * starts. False (default) keeps them as written.
+     */
+    @SuppressFBWarnings(value = "PA_PUBLIC_PRIMITIVE_ATTRIBUTE", justification = "Same style as the other fields.")
+    public boolean expandVariables = false;
 
     // it should be LockStep() - without params. But keeping this for backward compatibility
     // so `lock('resource1')` still works and `lock(label: 'label1', quantity: 3)` works too (resource
@@ -310,6 +330,15 @@ public class LockStep extends Step implements Serializable {
     @DataBoundSetter
     public void setKeepResource(boolean keepResource) {
         this.keepResource = keepResource;
+    }
+
+    public boolean isExpandVariables() {
+        return expandVariables;
+    }
+
+    @DataBoundSetter
+    public void setExpandVariables(boolean expandVariables) {
+        this.expandVariables = expandVariables;
     }
 
     @Extension
@@ -560,6 +589,90 @@ public class LockStep extends Step implements Serializable {
                 }
             }
         }
+    }
+
+    // -------------------------------------------------------------------------
+    /**
+     * Replaces {@code ${NAME}} and {@code ${env.NAME}} in the resource names, labels and candidates of this
+     * step, {@link #extra} included, with the value of the environment variable NAME. Does nothing unless
+     * {@link #expandVariables} is set.
+     *
+     * <p>Declarative evaluates a double-quoted {@code options} argument when the pipeline model is built,
+     * before the axis variables of a {@code matrix} cell are set. A single-quoted {@code 'LOCK_${PLATFORM}'}
+     * reaches this step unchanged and is expanded here, when the axis variables are set.
+     *
+     * <p>A reference to a variable that is not set stays as it is. A value used in a label must not contain
+     * whitespace or label operators, so that it cannot change the label expression. Expanded resource names and
+     * candidates are trimmed like the setters do.
+     *
+     * @throws IllegalArgumentException when a value cannot be used in a label, a name contains a line break, or
+     *     a name or label expands to an empty text
+     */
+    void expandVariables(@CheckForNull EnvVars env, @CheckForNull PrintStream logger) {
+        if (!expandVariables || env == null) {
+            return;
+        }
+        resource = expand(resource, false, env, logger);
+        label = expand(label, true, env, logger);
+        candidates = LockStepResource.cleanCandidates(expandAll(candidates, env, logger));
+        if (extra != null) {
+            for (LockStepResource selector : extra) {
+                selector.resource = expand(selector.resource, false, env, logger);
+                selector.label = expand(selector.label, true, env, logger);
+                selector.candidates = LockStepResource.cleanCandidates(expandAll(selector.candidates, env, logger));
+            }
+        }
+    }
+
+    @CheckForNull
+    private static List<String> expandAll(
+            @CheckForNull List<String> names, @NonNull EnvVars env, @CheckForNull PrintStream logger) {
+        if (names == null) {
+            return null;
+        }
+        List<String> expanded = new ArrayList<>();
+        for (String name : names) {
+            expanded.add(expand(name, false, env, logger));
+        }
+        return expanded;
+    }
+
+    @CheckForNull
+    private static String expand(
+            @CheckForNull String value, boolean isLabel, @NonNull EnvVars env, @CheckForNull PrintStream logger) {
+        if (value == null || !value.contains("${")) {
+            return value;
+        }
+        Matcher matcher = VARIABLE_REFERENCE.matcher(value);
+        StringBuilder sb = new StringBuilder();
+        while (matcher.find()) {
+            String name = matcher.group(1);
+            String replacement = env.get(name);
+            if (replacement == null) {
+                replacement = matcher.group();
+            } else if (isLabel && (LABEL_OPERATOR.matcher(replacement).find() || replacement.endsWith("-"))) {
+                // a trailing '-' could form the '->' operator with the text after the reference
+                throw new IllegalArgumentException(Messages.error_variableValueNotAllowedInLabel(name, replacement));
+            }
+            matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
+        }
+        matcher.appendTail(sb);
+        String expanded = sb.toString();
+        if (expanded.equals(value)) {
+            return value;
+        }
+        if (!isLabel) {
+            // a name is normalised like the setters do it
+            if (expanded.indexOf('\n') >= 0 || expanded.indexOf('\r') >= 0) {
+                throw new IllegalArgumentException(Messages.error_variableExpandsToLineBreak(value));
+            }
+            expanded = expanded.trim();
+        }
+        if (expanded.trim().isEmpty()) {
+            throw new IllegalArgumentException(Messages.error_variableExpandsToEmptyValue(value));
+        }
+        LockableResourcesManager.printLogs("Expanded [" + value + "] to [" + expanded + "]", Level.FINE, LOG, logger);
+        return expanded;
     }
 
     // -------------------------------------------------------------------------

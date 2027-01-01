@@ -406,6 +406,46 @@ lock(label: 'some_resource', variable: 'LOCKED_RESOURCE', quantity: 2) {
 resource name contains a comma. Resource names may contain one. Prefer the numbered variables
 (`LOCKED_RESOURCE0`, `LOCKED_RESOURCE1`, …) whenever a lock can resolve to more than one resource.
 
+#### Use a matrix axis in the resource name or label
+
+In a Declarative `matrix`, set `expandVariables: true` and write the name or label in single quotes, so
+that `lock` itself replaces `${PLATFORM}` with the axis value of the cell:
+
+```groovy
+matrix {
+  axes {
+    axis {
+      name 'PLATFORM'
+      values 'Windows', 'Linux'
+    }
+  }
+  options {
+    lock(label: 'LOCK_${PLATFORM}', quantity: 1, expandVariables: true)   // single quotes
+  }
+  stages {
+    stage('test') {
+      steps {
+        echo "Testing on ${PLATFORM}"
+      }
+    }
+  }
+}
+```
+
+With double quotes (`"LOCK_${PLATFORM}"` or `"LOCK_${env.PLATFORM}"`) Declarative builds the string
+before the axis values are set, so the build fails with `No such property: PLATFORM` or locks `LOCK_null`.
+
+With `expandVariables: true`, the `lock` step replaces `${NAME}` and `${env.NAME}` with the value of the
+environment variable `NAME` in `resource`, `label` and `candidates`, also inside `extra`. It works the same
+in Scripted Pipeline. Freestyle jobs already expand variables in their resource names and labels.
+
+- A variable that is not set is left as it is.
+- A value used in a label must not contain whitespace, quotes or label operators (`& | ! ( ) < >` or a
+  trailing `-`), so it cannot change the label expression. The step fails otherwise.
+- Without `expandVariables` (the default) names and labels are used as written.
+
+More in [Lock a resource per matrix cell](src/doc/examples/lock-per-matrix-cell.md).
+
 #### Skip executing the block if there is a queue
 
 ```groovy
