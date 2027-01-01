@@ -28,6 +28,36 @@ lock('some-build-node') {
 }
 ```
 
+## Lock a node from a label with `lockNode`
+
+`lockNode` locks node resources only, for example the ones created by node mirroring.
+With a label it picks free nodes that are online first. Offline nodes (disconnected, still
+connecting or marked offline) are picked only when no matching online node is free, so agents
+that start when a build needs them still work.
+
+```groovy
+lockNode(label: 'backend-pool', quantity: 1) {
+  node(env.LOCKED_NODE) {
+    echo "Deploying on ${env.NODE_NAME}"
+  }
+}
+```
+
+With `skipOffline: true` the step never picks an offline node. When not enough matching nodes
+are online and free, it waits, as it does for locked resources, and continues when a node comes
+back online.
+
+```groovy
+lockNode(label: 'backend-pool', quantity: 1, skipOffline: true) {
+  node(env.LOCKED_NODE) {
+    echo "Deploying on ${env.NODE_NAME}"
+  }
+}
+```
+
+A node named on purpose, like `lockNode('agent-1')`, is locked even when it is offline.
+A node resource whose node does not exist yet, or has no executors, is not treated as offline.
+
 Let explain in more complex use case.
 
 *Request:*

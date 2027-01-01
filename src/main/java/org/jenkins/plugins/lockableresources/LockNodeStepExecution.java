@@ -2,6 +2,7 @@ package org.jenkins.plugins.lockableresources;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.jenkins.plugins.lockableresources.queue.LockableResourcesStruct;
 
 /** Helper: turns a lockNode() request into a normal lock() request over node resources only. */
 final class LockNodeStepExecution {
@@ -46,6 +47,13 @@ final class LockNodeStepExecution {
         lock.setCandidates(candidates);
         // by name: lock that one node; by label: lock 'quantity' of the matching nodes
         lock.setQuantity(node != null ? 0 : Math.max(1, step.getQuantity()));
+        // a node named on purpose is locked even when it is offline; with a label online nodes come first
+        if (node == null) {
+            lock.setOfflineNodes(
+                    step.isSkipOffline()
+                            ? LockableResourcesStruct.OfflineNodes.SKIP
+                            : LockableResourcesStruct.OfflineNodes.PREFER_ONLINE);
+        }
         lock.setVariable(step.getVariable());
         lock.setReason(step.getReason());
         return lock;

@@ -18,7 +18,9 @@ import hudson.console.ModelHyperlinkNote;
 import hudson.init.InitMilestone;
 import hudson.init.Terminator;
 import hudson.model.Cause;
+import hudson.model.Computer;
 import hudson.model.Descriptor;
+import hudson.model.Node;
 import hudson.model.Run;
 import hudson.model.listeners.SaveableListener;
 import hudson.util.FormValidation;
@@ -3168,7 +3170,8 @@ public class LockableResourcesManager extends GlobalConfiguration {
                         candidates,
                         groupFilter,
                         mode,
-                        stopBefore);
+                        stopBefore,
+                        requiredResources.getOfflineNodes());
             } else if (requiredResources.isGroupOnly()
                     || (requiredResources.label != null && !requiredResources.label.isBlank())) {
                 // get required amount first
@@ -3270,6 +3273,27 @@ public class LockableResourcesManager extends GlobalConfiguration {
                     return null;
                 }
                 available.removeIf(r -> !isResourceAvailableForAccess(r, mode, false, stopBefore));
+                LockableResourcesStruct.OfflineNodes offlineNodes = requirement.getOfflineNodes();
+                if (offlineNodes != null) {
+                    List<LockableResource> offline = new ArrayList<>();
+                    for (LockableResource r : available) {
+                        if (isOfflineNode(r)) {
+                            offline.add(r);
+                        }
+                    }
+                    if (!offline.isEmpty()) {
+                        available.removeAll(offline);
+                        if (offlineNodes == LockableResourcesStruct.OfflineNodes.PREFER_ONLINE) {
+                            // the matcher tries the list in order, so offline nodes are used last
+                            available.addAll(offline);
+                        } else {
+                            printLogs(
+                                    "Skipped free node(s) that are offline: " + getResourcesNames(offline),
+                                    logger,
+                                    Level.FINE);
+                        }
+                    }
+                }
                 if (available.size() < amount) {
                     printLogs(
                             "Found " + available.size() + " free candidate(s). Waiting for correct amount: " + amount
@@ -3614,7 +3638,8 @@ public class LockableResourcesManager extends GlobalConfiguration {
             final List<LockableResource> alreadySelected,
             @NonNull final Predicate<LockableResource> candidateFilter,
             @NonNull final LockMode mode,
-            @CheckForNull final QueuedContextStruct stopBefore) {
+            @CheckForNull final QueuedContextStruct stopBefore,
+            @CheckForNull final LockableResourcesStruct.OfflineNodes offlineNodes) {
         List<LockableResource> candidates = existingCandidates(names, candidateFilter, alreadySelected);
         if (amount <= 0 || candidates.size() < amount) {
             printLogs(
@@ -3628,13 +3653,36 @@ public class LockableResourcesManager extends GlobalConfiguration {
             Collections.shuffle(candidates);
         }
         List<LockableResource> found = new ArrayList<>();
+        List<LockableResource> offline = new ArrayList<>();
         for (LockableResource r : candidates) {
             // same eligibility as label candidates
             if (isResourceAvailableForAccess(r, mode, false, stopBefore)) {
+                if (offlineNodes != null && isOfflineNode(r)) {
+                    // online nodes first, see below
+                    offline.add(r);
+                    continue;
+                }
                 found.add(r);
                 if (found.size() >= amount) {
                     return found;
                 }
+            }
+        }
+        if (!offline.isEmpty()) {
+            if (offlineNodes == LockableResourcesStruct.OfflineNodes.PREFER_ONLINE) {
+                // not enough online nodes are free: take offline ones, as an agent may start on demand
+                int missing = amount - found.size();
+                if (offline.size() >= missing) {
+                    List<LockableResource> picked = offline.subList(0, missing);
+                    printLogs(
+                            "No other free node is online, picking offline node(s): " + getResourcesNames(picked),
+                            logger,
+                            Level.FINE);
+                    found.addAll(picked);
+                    return found;
+                }
+            } else {
+                printLogs("Skipped free node(s) that are offline: " + getResourcesNames(offline), logger, Level.FINE);
             }
         }
         printLogs(
@@ -3642,6 +3690,25 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 logger,
                 Level.FINE);
         return null;
+    }
+
+    // ---------------------------------------------------------------------------
+    /**
+     * Whether {@code resource} is a node resource whose node is offline (disconnected, still connecting or marked
+     * offline). A node that does not exist (yet), or has no computer because it has no executors, is not offline:
+     * its state is unknown, so the resource is picked as before.
+     */
+    static boolean isOfflineNode(@NonNull LockableResource resource) {
+        if (!resource.isNodeResource()) {
+            return false;
+        }
+        Jenkins jenkins = Jenkins.getInstanceOrNull();
+        Node node = jenkins == null ? null : jenkins.getNode(resource.getName());
+        if (node == null) {
+            return false;
+        }
+        Computer computer = node.toComputer();
+        return computer != null && computer.isOffline();
     }
 
     // ---------------------------------------------------------------------------

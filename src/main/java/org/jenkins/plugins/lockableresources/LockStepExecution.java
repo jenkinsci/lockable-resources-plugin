@@ -115,6 +115,7 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
                         }
                         resourceNames.addAll(resource.candidates);
                         requirement = LockableResourcesStruct.forCandidates(resource.candidates, resource.quantity);
+                        requirement.setOfflineNodes(step.getOfflineNodes());
                     } else {
                         if (resource.candidates != null) {
                             // without a quantity, candidates are locked like named resources
