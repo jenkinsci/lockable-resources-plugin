@@ -298,8 +298,10 @@ preferences, not guarantees of a uniformly random complete assignment.
 `findLockableResources(label: ...)` returns the local resources matching a
 label (same label syntax as `lock`) as a list of maps with `name`, `labels`,
 `group`, `description`, `note`, `properties` (a map of property name to
-value) and `disabled` (`true` when the resource is disabled), so the list can
-be built in the Pipeline. Disabled resources are returned too. The optional `group`
+value), `disabled` (`true` when the resource is disabled) and `state` (`FREE`,
+`RESERVED`, `LOCKED`, `QUEUED` or `DISABLED`, the same value as in
+[api/json](#resource-status-and-statistics-api)), so the list can be built in
+the Pipeline. Disabled resources are returned too. The optional `group`
 parameter returns only the resources of that group
 (`findLockableResources(label: 'nwcard:1', group: 'plc')`); without it,
 matching resources of every group are returned.
@@ -311,6 +313,25 @@ def preferred = findLockableResources(label: 'os:Debian && nwcard:1').findAll { 
 def sorted = preferred.findAll { r -> r.labels.contains('nwcard:2') } + preferred.findAll { r -> !r.labels.contains('nwcard:2') }
 lock(candidates: sorted*.name, quantity: 2, variable: 'LOCKED') { echo 'Locked: ' + env.LOCKED }
 ```
+
+`state` tells whether a resource is in use right now, without script approval.
+It is the first that applies of `RESERVED`, `LOCKED`, `QUEUED` and `DISABLED`,
+otherwise `FREE`, so a locked resource that is also reserved shows `RESERVED`.
+Use `state != 'FREE'` to ask whether a resource is in use, and `state == 'FREE'`
+to list the free ones. The step finds resources by label, so the resource must
+carry a label that the Pipeline knows. Resources without labels, for example
+the ephemeral ones that `lock('printer1')` creates, are not returned.
+
+```groovy
+def state = findLockableResources(label: 'printer').find { r -> r.name == 'printer1' }?.state
+// state is null when printer1 does not exist or does not have the label 'printer'
+echo "printer1 is in use: ${state != null && state != 'FREE'}"
+def free = findLockableResources(label: 'printer').findAll { r -> r.state == 'FREE' }*.name
+```
+
+The state is read when the step runs, and another build can lock the resource
+right after. To run a block only when the resource is free, use
+`lock(resource: 'printer1', skipIfLocked: true) { ... }` instead.
 
 `findLockableResources` is read-only and only sees resources on this
 controller. `candidates` is not in the Snippet Generator form, because a text

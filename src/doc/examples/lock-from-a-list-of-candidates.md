@@ -29,9 +29,9 @@ lock(candidates: sorted*.name, quantity: 2, variable: 'LOCKED') {
 ```
 
 `findLockableResources` returns one map per resource with `name`, `labels`, `group`,
-`description`, `note`, `properties` (property name to value) and `disabled` (`true` when the
-resource is disabled). Build the order with `findAll` as above: `list.sort { }` fails in a
-sandboxed Pipeline.
+`description`, `note`, `properties` (property name to value), `disabled` (`true` when the
+resource is disabled) and `state` (`FREE`, `RESERVED`, `LOCKED`, `QUEUED` or `DISABLED`).
+Build the order with `findAll` as above: `list.sort { }` fails in a sandboxed Pipeline.
 
 Disabled resources are returned too. A `lock` step waits for a disabled candidate as if it were
 busy, so leave them out with `.findAll { r -> !r.disabled }` when they shall not be used. See
