@@ -556,8 +556,8 @@ class LockableResourcesRootActionTest extends LockStepTestBase {
     // ---------------------------------------------------------------------------
     @Test
     void testQueueEntryWithoutLabelIsNotALabelRequest() throws Exception {
-        // A request without a label keeps it as "" (never null), so labelsMatch() reported every queue
-        // entry as a label request and the script and Groovy classification of the queue was unreachable.
+        // Missing labels are stored as empty strings. Freestyle scripts use the Jenkins queue,
+        // so the script case below checks the selector only, not the Pipeline queue page.
         QueuedContextStruct context = mock(QueuedContextStruct.class);
         LRM.createResource("label-check-res");
 

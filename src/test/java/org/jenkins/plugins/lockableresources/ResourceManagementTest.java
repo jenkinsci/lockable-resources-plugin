@@ -7,6 +7,8 @@ import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 
+import hudson.model.FreeStyleProject;
+import hudson.model.Queue;
 import hudson.security.FullControlOnceLoggedInAuthorizationStrategy;
 import java.net.URI;
 import java.net.URL;
@@ -31,6 +33,8 @@ import org.jenkins.plugins.lockableresources.remote.RemoteLockRecord;
 import org.jenkins.plugins.lockableresources.remote.RemoteLockRequest;
 import org.jenkins.plugins.lockableresources.remote.RemoteLockState;
 import org.jenkins.plugins.lockableresources.util.Constants;
+import org.jenkinsci.plugins.scriptsecurity.sandbox.groovy.SecureGroovyScript;
+import org.jenkinsci.plugins.scriptsecurity.scripts.ApprovalContext;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
@@ -908,6 +912,51 @@ class ResourceManagementTest {
                 url(j, "lockable-resources/changeQueueOrder?id=" + id + "&index=" + index), HttpMethod.POST);
         req.setAdditionalHeader("Referer", j.getURL() + "lockable-resources/");
         return wc.loadWebResponse(req);
+    }
+
+    @Test
+    void queuePageShowsGroupOnlyRequestsAndFiltersByGroup(JenkinsRule j) throws Exception {
+        LockableResourcesManager manager = LockableResourcesManager.get();
+        manager.createResource("device");
+        LockableResource device = manager.fromName("device");
+        device.setGroup("release");
+        manager.reserve(List.of(device), "queue-admin");
+        WorkflowRun run = enqueueOne(j, "group-waiter", "lock(group: 'release', quantity: 1) { echo 'got it' }");
+        try {
+            JenkinsRule.WebClient wc = loginAsAdmin(j);
+            JSONObject row = getQueuePage(j, wc, "").getJSONArray("items").getJSONObject(0);
+            assertThat(row.getString("type"), is("group"));
+            assertThat(row.getString("request"), is("release"));
+            assertThat(row.getString("requestText"), is("release"));
+            assertThat(row.getString("reason"), is("1 required"));
+            assertThat(getQueuePage(j, wc, "type=group&request=release").getInt("total"), is(1));
+            assertThat(getQueuePage(j, wc, "type=groovy").getInt("total"), is(0));
+            assertThat(getQueuePage(j, wc, "type=label").getInt("total"), is(0));
+            assertThat(getQueuePage(j, wc, "request=Groovy").getInt("total"), is(0));
+        } finally {
+            manager.unreserve(List.of(device));
+        }
+        j.assertBuildStatusSuccess(j.waitForCompletion(run));
+    }
+
+    @Test
+    void freestyleScriptWaitsInJenkinsQueueOnly(JenkinsRule j) throws Exception {
+        LockableResourcesManager manager = LockableResourcesManager.get();
+        manager.createResource("device");
+        LockableResource device = manager.fromName("device");
+        manager.reserve(List.of(device), "queue-admin");
+        FreeStyleProject job = j.createFreeStyleProject();
+        SecureGroovyScript script =
+                new SecureGroovyScript("resourceName == 'device'", true, null).configuring(ApprovalContext.create());
+        job.addProperty(new RequiredResourcesProperty(null, null, null, null, script));
+        var build = job.scheduleBuild2(0);
+        try {
+            TestHelpers.waitForQueue(j.jenkins, job, Queue.BlockedItem.class);
+            assertThat(getQueuePage(j, loginAsAdmin(j), "").getInt("total"), is(0));
+        } finally {
+            manager.unreserve(List.of(device));
+        }
+        j.assertBuildStatusSuccess(build);
     }
 
     @Test

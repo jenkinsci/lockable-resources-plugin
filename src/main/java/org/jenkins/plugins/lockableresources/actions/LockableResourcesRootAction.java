@@ -850,6 +850,10 @@ public class LockableResourcesRootAction implements RootAction {
         public static class QueueStruct {
             List<LockableResource> requiredResources;
             String requiredLabel;
+
+            @CheckForNull
+            String requiredGroup;
+
             String groovyScript;
             String requiredNumber;
             long queuedAt = 0;
@@ -869,6 +873,7 @@ public class LockableResourcesRootAction implements RootAction {
                 this.sources = List.of(resourceStruct);
                 this.requiredResources = resourceStruct.required;
                 this.requiredLabel = resourceStruct.label;
+                this.requiredGroup = resourceStruct.isGroupOnly() ? resourceStruct.getGroup() : null;
                 this.requiredNumber = resourceStruct.requiredNumber;
                 this.queuedAt = resourceStruct.queuedAt;
                 this.build = context.getBuild();
@@ -1622,7 +1627,8 @@ public class LockableResourcesRootAction implements RootAction {
             }
             obj.put("priority", item.getPriority());
             obj.put("queuedAt", item.getQueuedAt());
-            obj.put("requestText", getQueueItemRequestText(item));
+            String requestText = getQueueItemRequestText(item);
+            obj.put("requestText", requestText);
             obj.put(
                     "queuedAtHuman",
                     item.getQueuedAt() > 0
@@ -1632,16 +1638,9 @@ public class LockableResourcesRootAction implements RootAction {
             obj.put("requestedBy", item.getRequestedBy());
             obj.put("requestedByUrl", item.getRequestedByUrl());
 
-            if (item.isRemote()) {
-                obj.put("type", "remote");
-                obj.put("request", item.getRemoteRequest());
-                obj.put("reason", item.getRemoteReason());
-            } else if (!item.getCandidateNames().isEmpty()) {
-                obj.put("type", "candidates");
-                obj.put("request", String.join(", ", item.getCandidateNames()));
-                obj.put("reason", item.getRequiredNumber() + " required");
-            } else if (item.resourcesMatch()) {
-                obj.put("type", "resources");
+            String type = getQueueItemType(item);
+            obj.put("type", type);
+            if ("resources".equals(type)) {
                 net.sf.json.JSONArray resources = new net.sf.json.JSONArray();
                 for (LockableResource r : item.getRequiredResources()) {
                     net.sf.json.JSONObject ro = new net.sf.json.JSONObject();
@@ -1652,15 +1651,16 @@ public class LockableResourcesRootAction implements RootAction {
                 }
                 obj.put("request", resources);
                 obj.put("reason", getQueueItemResourcesReason(item));
-            } else if (item.labelsMatch()) {
-                obj.put("type", "label");
-                obj.put("request", item.getRequiredLabel());
-                String requiredNum = item.getRequiredNumber();
-                obj.put("reason", "0".equals(requiredNum) ? "all" : requiredNum + " required");
             } else {
-                obj.put("type", "groovy");
-                obj.put("request", "Groovy expression");
-                obj.put("reason", "");
+                obj.put("request", requestText);
+                String number = item.getRequiredNumber();
+                String reason = switch (type) {
+                    case "remote" -> item.getRemoteReason();
+                    case "candidates" -> number + " required";
+                    case "label", "group" -> "0".equals(number) ? "all" : number + " required";
+                    default -> "";
+                };
+                obj.put("reason", reason);
             }
 
             items.add(obj);
@@ -1757,6 +1757,9 @@ public class LockableResourcesRootAction implements RootAction {
         if (item.labelsMatch()) {
             return "label";
         }
+        if (item.requiredGroup != null) {
+            return "group";
+        }
         return "groovy";
     }
 
@@ -1774,6 +1777,9 @@ public class LockableResourcesRootAction implements RootAction {
         }
         if (item.labelsMatch()) {
             return item.getRequiredLabel();
+        }
+        if (item.requiredGroup != null) {
+            return item.requiredGroup;
         }
         return "Groovy expression";
     }

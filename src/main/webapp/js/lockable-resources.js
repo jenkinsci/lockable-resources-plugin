@@ -1584,8 +1584,8 @@ function initColumnVisibility(config) {
       html += "<td>Label</td>";
       html += "<td><a class=\"jenkins-table__link model-link\" href=\"" + rootUrl + "/label/" + encodeURIComponent(item.request) + "\">" + escapeHtml(item.request) + "</a></td>";
       html += "<td>" + escapeHtml(item.reason) + "</td>";
-    } else if (item.type === "candidates") {
-      html += "<td>Candidates</td>";
+    } else if (item.type === "candidates" || item.type === "group") {
+      html += item.type === "group" ? "<td>Group</td>" : "<td>Candidates</td>";
       html += "<td>" + escapeHtml(item.request || "") + "</td>";
       html += "<td>" + escapeHtml(item.reason || "") + "</td>";
     } else if (item.type === "remote") {
