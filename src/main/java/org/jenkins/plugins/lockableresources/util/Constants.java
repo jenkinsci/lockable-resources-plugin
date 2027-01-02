@@ -15,6 +15,9 @@ public class Constants {
             "org.jenkins.plugins.lockableresources.PRINT_BLOCKED_RESOURCE";
     public static final String SYSTEM_PROPERTY_PRINT_QUEUE_INFO =
             "org.jenkins.plugins.lockableresources.PRINT_QUEUE_INFO";
+    /// Do not save the lock statistics of the resources (default false: they are saved, so a restart keeps them).
+    public static final String SYSTEM_PROPERTY_DISABLE_SAVE_STATISTICS =
+            "org.jenkins.plugins.lockableresources.DISABLE_SAVE_STATISTICS";
     /// Enable asynchronous save to reduce syncResources lock hold time.
     public static final String SYSTEM_PROPERTY_ASYNC_SAVE = "org.jenkins.plugins.lockableresources.ASYNC_SAVE";
     /// Coalesce window (ms) for async saves — rapid state changes within this window are batched.

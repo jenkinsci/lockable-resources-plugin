@@ -45,11 +45,18 @@ One resource in the response looks like this (other fields left out):
 - `lockedBy` is `null` unless the resource is locked. A resource held through the
   [remote lock API](remote-api-curl.md) has `"remote": true`, the `clientId` the remote client sent,
   and `build` and `url` set to `null`.
-- `stats` are counted in memory since `countingSince` (when the plugin started). They are not saved,
-  so a restart starts from zero, and they are dropped when a resource is deleted (ephemeral resources
-  are deleted when they are released). `averageQueueWaitMillis` covers only acquisitions that had to
-  wait in the lockable resources queue (lock steps and remote lock requests); freestyle builds wait
-  in the Jenkins build queue and are not counted.
+- `stats` are counted since `countingSince`: the first start of a plugin version that saves them.
+  They are saved with the resources, so a restart keeps them (unless Jenkins runs with
+  `-Dorg.jenkins.plugins.lockableresources.DISABLE_SAVE_STATISTICS=true`), and they are dropped when
+  a resource is deleted (ephemeral resources are deleted when they are released).
+- Across a restart, a build that still holds a resource keeps its hold, and the hold time counts from
+  the restart, so the time Jenkins was down is not counted. Any other open hold, such as a remote
+  lock (those do not survive a restart), counts as ended with no time added, so `lockCount` minus
+  `unlockCount` is the number of counted holds open now. A lock step that waits across a restart has
+  its wait counted from when it was queued.
+- `averageQueueWaitMillis` covers only acquisitions that had to wait in the lockable resources
+  queue (lock steps and remote lock requests); freestyle builds wait in the Jenkins build queue and
+  are not counted.
 - Times are epoch milliseconds.
 
 The examples use an API token (User → Security → API Token):
