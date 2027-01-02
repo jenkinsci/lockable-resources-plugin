@@ -74,6 +74,11 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
         LinkedHashMap<String, List<LockableResourceProperty>> lockedResources = new LinkedHashMap<>();
         LockableResourcesManager lrm = LockableResourcesManager.get();
 
+        if (step.expandVariables) {
+            // e.g. lock(label: 'LOCK_${PLATFORM}', expandVariables: true) in the options of a Declarative matrix
+            step.expandVariables(getContext().get(EnvVars.class), logger);
+        }
+
         if (step.shareId != null && RemoteLockRouting.isRemoteRequest(step, lrm)) {
             // Also covers forcedServerId (delegated mode), which validate() cannot see.
             throw new IllegalArgumentException(Messages.error_shareIdWithRemoteLock());

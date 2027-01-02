@@ -31,6 +31,9 @@
   <f:entry field="keepResource">
     <f:checkbox title="${%entry.keepResource.title}"/>
   </f:entry>
+  <f:entry field="expandVariables">
+    <f:checkbox title="${%entry.expandVariables.title}"/>
+  </f:entry>
   <f:entry title="${%entry.resourceSelectStrategy.title}" field="resourceSelectStrategy">
     <f:select/>
   </f:entry>
