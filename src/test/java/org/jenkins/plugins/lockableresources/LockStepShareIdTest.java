@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import hudson.model.Result;
+import hudson.model.listeners.ItemListener;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -757,5 +758,48 @@ class LockStepShareIdTest extends LockStepTestBase {
         j.assertLogContains("inside", j.assertBuildStatusSuccess(p3.scheduleBuild2(0)));
         assertFalse(res("r1").isLocked());
         assertFalse(res("r2").isLocked());
+    }
+
+    /**
+     * While Jenkins shuts down, a queued share request does not join the share of its upstream build either:
+     * its Pipeline may be paused already, so it would hold the resource without running its lock block (#899).
+     */
+    @Test
+    void queuedShareRequestDoesNotJoinDuringShutdown(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        declare("r1");
+        WorkflowJob other = job(j, "other", "lock('r1') { semaphore 'other' }");
+        WorkflowJob child = job(j, "child", "lock(resource: 'r1', shareId: 'x') { semaphore 'child' }");
+        WorkflowJob parent = job(j, "parent", """
+                build job: 'child', wait: false
+                semaphore 'parent'
+                """);
+
+        WorkflowRun o = other.scheduleBuild2(0).waitForStart();
+        SemaphoreStep.waitForStart("other/1", o);
+        WorkflowRun p = parent.scheduleBuild2(0).waitForStart();
+        SemaphoreStep.waitForStart("parent/1", p);
+        WorkflowRun c = firstBuild(child);
+        j.waitForMessage("added into queue at position", c);
+
+        for (ItemListener listener : ItemListener.all()) {
+            listener.onBeforeShutdown();
+        }
+        // other releases r1 during the shutdown, and the parent starts a share of it, as a lock step would
+        lrm.unlockNames(List.of("r1"), o);
+        synchronized (LockableResourcesManager.syncResources) {
+            res("r1").startShare(p, "x", LockableResource.shareHolderEntry(p.getExternalizableId(), "3"));
+        }
+        lrm.admitJoinableContexts();
+
+        assertEquals(Collections.singletonList(p.getExternalizableId()), holders("r1"));
+        assertEquals(1, lrm.getCurrentQueuedContext().size(), "the child must stay queued");
+
+        c.doKill();
+        j.waitForCompletion(c);
+        SemaphoreStep.success("parent/1", null);
+        j.waitForCompletion(p);
+        SemaphoreStep.success("other/1", null);
+        j.waitForCompletion(o);
     }
 }

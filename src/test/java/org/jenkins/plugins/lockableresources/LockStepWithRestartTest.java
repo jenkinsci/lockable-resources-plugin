@@ -2,14 +2,18 @@ package org.jenkins.plugins.lockableresources;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import hudson.Functions;
 import hudson.model.FreeStyleBuild;
 import hudson.model.FreeStyleProject;
+import hudson.model.listeners.ItemListener;
 import hudson.security.FullControlOnceLoggedInAuthorizationStrategy;
 import java.util.Collections;
+import java.util.List;
 import java.util.logging.Logger;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
+import org.jenkinsci.plugins.workflow.cps.CpsFlowExecution;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 import org.jenkinsci.plugins.workflow.test.steps.SemaphoreStep;
@@ -318,6 +322,57 @@ class LockStepWithRestartTest extends LockStepTestBase {
             j.assertBuildStatusSuccess(b1);
             j.assertBuildStatusSuccess(b2);
             j.assertBuildStatusSuccess(b3);
+        });
+    }
+
+    /**
+     * A resource released while Jenkins shuts down must not be handed to a waiting Pipeline: its program is
+     * paused already, so the lock body would never start and the build would hold the resource forever after
+     * the restart. The request stays queued and gets the resource after the restart (JENKINS-48245, #899).
+     */
+    @Test
+    void releaseDuringShutdownIsHandedOverAfterRestart() throws Throwable {
+        sessions.then(j -> {
+            LockableResourcesManager lrm = LockableResourcesManager.get();
+            lrm.createResource("server-gpu", true);
+            WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "p");
+            p.setConcurrentBuild(true);
+            p.setDefinition(new CpsFlowDefinition("""
+                    lock('server-gpu') {
+                      semaphore 'wait-inside-releaseDuringShutdown'
+                    }
+                    echo 'Finish'""", true));
+            WorkflowRun b1 = p.scheduleBuild2(0).waitForStart();
+            SemaphoreStep.waitForStart("wait-inside-releaseDuringShutdown/1", b1);
+            WorkflowRun b2 = p.scheduleBuild2(0).waitForStart();
+            j.waitForMessage("added into queue at position", b2);
+
+            // The start of Jenkins.cleanUp(): item listeners first, then the terminator that pauses the Pipelines.
+            for (ItemListener listener : ItemListener.all()) {
+                listener.onBeforeShutdown();
+            }
+            CpsFlowExecution.suspendAll();
+            // b1 ends its lock block while the Pipelines are paused
+            lrm.unlockNames(List.of("server-gpu"), b1);
+
+            assertNull(lrm.fromName("server-gpu").getBuild(), "handed over to a paused Pipeline");
+            assertEquals(1, lrm.getCurrentQueuedContext().size(), "b2 must stay queued");
+        });
+
+        sessions.then(j -> {
+            WorkflowJob p = j.jenkins.getItemByFullName("p", WorkflowJob.class);
+            WorkflowRun b1 = p.getBuildByNumber(1);
+            WorkflowRun b2 = p.getBuildByNumber(2);
+
+            // b2 gets the resource after the restart and runs its lock block
+            SemaphoreStep.waitForStart("wait-inside-releaseDuringShutdown/2", b2);
+            j.assertLogContains("Lock acquired on [Resource: server-gpu]", b2);
+            SemaphoreStep.success("wait-inside-releaseDuringShutdown/1", null);
+            j.assertBuildStatusSuccess(j.waitForCompletion(b1));
+            SemaphoreStep.success("wait-inside-releaseDuringShutdown/2", null);
+            j.assertBuildStatusSuccess(j.waitForCompletion(b2));
+            j.assertLogContains("Finish", b2);
+            assertFalse(LockableResourcesManager.get().fromName("server-gpu").isLocked());
         });
     }
 }
