@@ -72,6 +72,10 @@ class UnlockOnBuildDeleteTest {
         try (LogRecorder logging = new LogRecorder().record("", Level.WARNING).capture(100)) {
             j.buildAndAssertSuccess(p);
             j.waitUntilNoActivity();
+            // Jenkins discards old builds on a background thread after a build ends.
+            for (int i = 0; i < 300 && p.getBuildByNumber(1) != null; i++) {
+                Thread.sleep(100);
+            }
             assertNoNullPointerExceptionLogged(logging);
         }
 

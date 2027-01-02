@@ -1,0 +1,22 @@
+<div>
+  <p>
+    The name of the node to lock. Node mirroring must be enabled, so the node has a lockable resource with the same
+    name. Do not combine it with <code>label</code>. A name that is passed but empty, for example
+    <code>lockNode('')</code> or an unset variable, fails the step when no label is given either.
+  </p>
+  <p>
+    If neither a node name nor a label is given, <code>lockNode()</code> locks the node the build is running on, so it
+    must be called inside a <code>node</code> block. This is the same as <code>lockNode(env.NODE_NAME)</code>.
+    Outside a <code>node</code> block, and on the built-in node, which is not mirrored, the step fails. In a
+    Declarative Pipeline, call <code>lockNode()</code> inside a <code>script { }</code> block.
+  </p>
+  <p>
+    With a node name, or with no argument, the step locks exactly one node and ignores <code>quantity</code>.
+  </p>
+  <p>
+    Do not call <code>lockNode()</code> inside a block that already locks the same node, for example
+    <code>lockNode('agent-1') { node(env.LOCKED_NODE) { lockNode() { ... } } }</code>. The inner step waits for
+    the outer lock, so the build hangs. For the same node, use one order in all jobs: either lock it and then allocate
+    it with <code>node</code>, or allocate it and then lock it. Mixing the two orders can deadlock two builds.
+  </p>
+</div>
