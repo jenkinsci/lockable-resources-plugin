@@ -580,6 +580,7 @@ public class LockStep extends Step implements Serializable {
                 resolved.candidates = selector.candidates;
                 resolved.setGroup(selector.getGroup() == null ? getGroup() : selector.getGroup());
                 resolved.setAccess(selector.getAccess() == null ? getAccess() : selector.getAccess());
+                resolved.setVariable(selector.getVariable());
                 resources.add(resolved);
             }
         }

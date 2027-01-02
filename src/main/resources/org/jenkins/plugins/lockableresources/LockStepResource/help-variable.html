@@ -1,0 +1,13 @@
+<div>
+  <p>
+    Name of an environment variable that will receive the comma separated list of the names of the resources
+    picked for this entry, while the block executes. Use it to tell which resource was picked for each entry of
+    <code>extra</code>. Like the variable of the lock step, it also sets the indexed variables, for example
+    <code>NAME0</code> and <code>NAME0_LABELS</code>.
+  </p>
+  <p>
+    The variable of the lock step still receives all locked resources, and wins when both use the same name.
+    Unless distinct resources are required, two entries can pick the same resource, and then both variables
+    name it.
+  </p>
+</div>

@@ -2042,7 +2042,9 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 nextContext.getShareId(),
                 nextContext.getOnReleaseDelay(),
                 nextContext.getOnCancelDelay(),
-                nextContext.getQueuedAtMillis());
+                nextContext.getQueuedAtMillis(),
+                nextContext.getResources(),
+                nextContext.candidatesPerRequirement);
     }
 
     private boolean proceedRemoteEntry(@NonNull RemoteQueueEntry entry) {
@@ -2202,11 +2204,14 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 return null;
             }
             entry.candidates = names;
+            // a share request has named resources only, so each requirement got its own names
+            entry.candidatesPerRequirement = null;
             LOGGER.fine("take this (shared): " + entry);
             return entry;
         }
-        LinkedHashMap<LockableResource, LockMode> candidatesWithAccess =
-                this.getAvailableResourcesWithAccess(entry.getResources(), null, null, r -> true, entry);
+        List<List<String>> picksPerRequirement = new ArrayList<>();
+        LinkedHashMap<LockableResource, LockMode> candidatesWithAccess = this.getAvailableResourcesWithAccess(
+                entry.getResources(), null, null, r -> true, entry, picksPerRequirement);
         if (candidatesWithAccess == null || candidatesWithAccess.isEmpty()) {
             return null;
         }
@@ -2218,6 +2223,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
             accessMap.put(e.getKey().getName(), e.getValue());
         }
         entry.candidateAccess = accessMap;
+        entry.candidatesPerRequirement = picksPerRequirement;
         LOGGER.fine("take this: " + entry);
         return entry;
     }
@@ -3124,6 +3130,23 @@ public class LockableResourcesManager extends GlobalConfiguration {
         return getAvailableResourcesWithAccess(requiredResourcesList, logger, selectStrategy, r -> true, null);
     }
 
+    /**
+     * Same as {@link #getAvailableResourcesWithAccess(List, PrintStream, ResourceSelectStrategy)}, and also fills
+     * {@code picksPerRequirement} with the names of the resources picked for each requirement, in the order of
+     * {@code requiredResourcesList}. Two requirements can name the same resource when the resources do not have to
+     * be distinct.
+     */
+    @CheckForNull
+    @Restricted(NoExternalUse.class)
+    public LinkedHashMap<LockableResource, LockMode> getAvailableResourcesWithAccess(
+            final List<LockableResourcesStruct> requiredResourcesList,
+            final @Nullable PrintStream logger,
+            final @Nullable ResourceSelectStrategy selectStrategy,
+            @NonNull final List<List<String>> picksPerRequirement) {
+        return getAvailableResourcesWithAccess(
+                requiredResourcesList, logger, selectStrategy, r -> true, null, picksPerRequirement);
+    }
+
     @CheckForNull
     private LinkedHashMap<LockableResource, LockMode> getAvailableResourcesWithAccess(
             final List<LockableResourcesStruct> requiredResourcesList,
@@ -3131,15 +3154,35 @@ public class LockableResourcesManager extends GlobalConfiguration {
             final @Nullable ResourceSelectStrategy selectStrategy,
             @NonNull final Predicate<LockableResource> candidateFilter,
             @CheckForNull final QueuedContextStruct stopBefore) {
+        return getAvailableResourcesWithAccess(
+                requiredResourcesList, logger, selectStrategy, candidateFilter, stopBefore, null);
+    }
+
+    @CheckForNull
+    private LinkedHashMap<LockableResource, LockMode> getAvailableResourcesWithAccess(
+            final List<LockableResourcesStruct> requiredResourcesList,
+            final @Nullable PrintStream logger,
+            final @Nullable ResourceSelectStrategy selectStrategy,
+            @NonNull final Predicate<LockableResource> candidateFilter,
+            @CheckForNull final QueuedContextStruct stopBefore,
+            @CheckForNull final List<List<String>> picksPerRequirement) {
 
         LOGGER.finest("getAvailableResources, " + requiredResourcesList);
+        if (picksPerRequirement != null) {
+            picksPerRequirement.clear();
+        }
         synchronized (syncResources) {
             if (requireDistinctResources) {
                 return getDistinctAvailableResources(
-                        requiredResourcesList, logger, selectStrategy, candidateFilter, stopBefore);
+                        requiredResourcesList,
+                        logger,
+                        selectStrategy,
+                        candidateFilter,
+                        stopBefore,
+                        picksPerRequirement);
             }
             return getAvailableResourcesLocked(
-                    requiredResourcesList, logger, selectStrategy, candidateFilter, stopBefore);
+                    requiredResourcesList, logger, selectStrategy, candidateFilter, stopBefore, picksPerRequirement);
         }
     }
 
@@ -3150,7 +3193,8 @@ public class LockableResourcesManager extends GlobalConfiguration {
             final @Nullable PrintStream logger,
             final @Nullable ResourceSelectStrategy selectStrategy,
             @NonNull final Predicate<LockableResource> candidateFilter,
-            @CheckForNull final QueuedContextStruct stopBefore) {
+            @CheckForNull final QueuedContextStruct stopBefore,
+            @CheckForNull final List<List<String>> picksPerRequirement) {
         List<LockableResource> candidates = new ArrayList<>();
         LinkedHashMap<LockableResource, LockMode> selectedWithAccess = new LinkedHashMap<>();
         for (LockableResourcesStruct requiredResources : requiredResourcesList) {
@@ -3212,6 +3256,10 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 LOGGER.finest("No available resources found " + requiredResourcesList);
                 return null;
             }
+            if (picksPerRequirement != null) {
+                // before the pre-reserved ones are removed below: this requirement got them too
+                picksPerRequirement.add(getResourcesNames(available));
+            }
 
             final boolean isPreReserved = !Collections.disjoint(candidates, available);
             if (isPreReserved) {
@@ -3248,10 +3296,15 @@ public class LockableResourcesManager extends GlobalConfiguration {
             @Nullable PrintStream logger,
             @Nullable ResourceSelectStrategy selectStrategy,
             Predicate<LockableResource> candidateFilter,
-            @CheckForNull final QueuedContextStruct stopBefore) {
+            @CheckForNull final QueuedContextStruct stopBefore,
+            @CheckForNull final List<List<String>> picksPerRequirement) {
         List<List<LockableResource>> candidatesPerSlot = new ArrayList<>();
         List<LockMode> accessPerSlot = new ArrayList<>();
+        // the index in requirements of the requirement each slot belongs to
+        List<Integer> requirementPerSlot = new ArrayList<>();
+        int requirementIndex = -1;
         for (LockableResourcesStruct requirement : requirements) {
+            requirementIndex++;
             LockMode mode = requirement.getAccess();
             // Same group scoping as the non-distinct path: a requirement only ever sees its own group.
             Predicate<LockableResource> groupFilter =
@@ -3285,6 +3338,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 for (int i = 0; i < amount; i++) {
                     candidatesPerSlot.add(available);
                     accessPerSlot.add(mode);
+                    requirementPerSlot.add(requirementIndex);
                 }
             } else if (requirement.isGroupOnly() || (requirement.label != null && !requirement.label.isBlank())) {
                 List<LockableResource> possible = requirement.isGroupOnly()
@@ -3325,6 +3379,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 for (int i = 0; i < amount; i++) {
                     candidatesPerSlot.add(available);
                     accessPerSlot.add(mode);
+                    requirementPerSlot.add(requirementIndex);
                 }
             } else if (requirement.required != null && !requirement.required.isEmpty()) {
                 List<String> names = getResourcesNames(requirement.required);
@@ -3338,6 +3393,7 @@ public class LockableResourcesManager extends GlobalConfiguration {
                 for (LockableResource resource : available) {
                     candidatesPerSlot.add(Collections.singletonList(resource));
                     accessPerSlot.add(mode);
+                    requirementPerSlot.add(requirementIndex);
                 }
             } else {
                 printLogs("No resource selector in requirement: " + requirement, logger, Level.WARNING);
@@ -3355,6 +3411,16 @@ public class LockableResourcesManager extends GlobalConfiguration {
         LinkedHashMap<LockableResource, LockMode> result = new LinkedHashMap<>();
         for (int i = 0; i < assignment.size(); i++) {
             result.put(assignment.get(i), accessPerSlot.get(i));
+        }
+        if (picksPerRequirement != null) {
+            for (int r = 0; r < requirements.size(); r++) {
+                picksPerRequirement.add(new ArrayList<>());
+            }
+            for (int i = 0; i < assignment.size(); i++) {
+                picksPerRequirement
+                        .get(requirementPerSlot.get(i))
+                        .add(assignment.get(i).getName());
+            }
         }
         return result;
     }
