@@ -16,7 +16,10 @@ import org.jenkinsci.plugins.workflow.steps.StepExecution;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.DataBoundSetter;
 
-/** lockNode('agent-1') { ... } or lockNode(label: 'hw-s7', quantity: 1) { ... } */
+/**
+ * lockNode('agent-1') { ... } or lockNode(label: 'hw-s7', quantity: 1) { ... }. With a label, online nodes are picked
+ * first; {@code skipOffline: true} never picks an offline node.
+ */
 public class LockNodeStep extends Step implements Serializable {
 
     private static final long serialVersionUID = 1L;
@@ -33,6 +36,8 @@ public class LockNodeStep extends Step implements Serializable {
 
     @CheckForNull
     private String reason;
+
+    private boolean skipOffline;
 
     @DataBoundConstructor
     public LockNodeStep(@Nullable String node) {
@@ -81,6 +86,23 @@ public class LockNodeStep extends Step implements Serializable {
     @DataBoundSetter
     public void setReason(@Nullable String reason) {
         this.reason = Util.fixEmptyAndTrim(reason);
+    }
+
+    /**
+     * With a label, whether nodes that are offline are never picked. The step then waits until enough matching nodes
+     * are online and free. When false (default), online nodes are picked first and an offline node only when no
+     * online one is free. Not used when a node is named.
+     *
+     * @since TODO
+     */
+    public boolean isSkipOffline() {
+        return skipOffline;
+    }
+
+    /** @since TODO */
+    @DataBoundSetter
+    public void setSkipOffline(boolean skipOffline) {
+        this.skipOffline = skipOffline;
     }
 
     @Override

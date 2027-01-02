@@ -20,6 +20,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
+import org.jenkins.plugins.lockableresources.queue.LockableResourcesStruct;
 import org.jenkinsci.plugins.workflow.steps.Step;
 import org.jenkinsci.plugins.workflow.steps.StepContext;
 import org.jenkinsci.plugins.workflow.steps.StepDescriptor;
@@ -157,6 +158,13 @@ public class LockStep extends Step implements Serializable {
      */
     @SuppressFBWarnings(value = "PA_PUBLIC_PRIMITIVE_ATTRIBUTE", justification = "Same style as the other fields.")
     public boolean keepResource = false;
+
+    /**
+     * Set by {@code lockNode(label: ...)}: how candidates that are node resources of an offline node are picked.
+     * Not a step parameter of {@code lock}; {@code null} ignores the node state.
+     */
+    @CheckForNull
+    private LockableResourcesStruct.OfflineNodes offlineNodes;
 
     // it should be LockStep() - without params. But keeping this for backward compatibility
     // so `lock('resource1')` still works and `lock(label: 'label1', quantity: 3)` works too (resource
@@ -310,6 +318,15 @@ public class LockStep extends Step implements Serializable {
     @DataBoundSetter
     public void setKeepResource(boolean keepResource) {
         this.keepResource = keepResource;
+    }
+
+    @CheckForNull
+    LockableResourcesStruct.OfflineNodes getOfflineNodes() {
+        return offlineNodes;
+    }
+
+    void setOfflineNodes(@CheckForNull LockableResourcesStruct.OfflineNodes offlineNodes) {
+        this.offlineNodes = offlineNodes;
     }
 
     @Extension

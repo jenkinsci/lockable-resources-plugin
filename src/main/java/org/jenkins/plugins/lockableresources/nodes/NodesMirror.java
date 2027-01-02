@@ -1,15 +1,19 @@
 package org.jenkins.plugins.lockableresources.nodes;
 
 import hudson.Extension;
+import hudson.Util;
 import hudson.init.InitMilestone;
 import hudson.init.Initializer;
+import hudson.model.Computer;
 import hudson.model.Node;
+import hudson.model.TaskListener;
 import hudson.slaves.ComputerListener;
 import java.util.Iterator;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
 import jenkins.model.Jenkins;
 import jenkins.util.SystemProperties;
+import jenkins.util.Timer;
 import org.jenkins.plugins.lockableresources.LockableResource;
 import org.jenkins.plugins.lockableresources.LockableResourcesManager;
 import org.jenkins.plugins.lockableresources.util.Constants;
@@ -38,6 +42,43 @@ public class NodesMirror extends ComputerListener {
     @Override
     public final void onConfigurationChange() {
         mirrorNodes();
+    }
+
+    // ---------------------------------------------------------------------------
+    @Override
+    public void onOnline(Computer c, TaskListener listener) {
+        nodeIsBackOnline(c);
+    }
+
+    // ---------------------------------------------------------------------------
+    @Override
+    public void onTemporarilyOnline(Computer c) {
+        nodeIsBackOnline(c);
+    }
+
+    // ---------------------------------------------------------------------------
+    /**
+     * A lockNode(label: ...) request may wait for this node to be online. Process the lock queue now instead of at
+     * the next periodic check (up to 15 seconds later). Runs on a timer thread, so the agent launch is not held up.
+     * This does not depend on node mirroring, because node resources can also be added by other means.
+     */
+    private static void nodeIsBackOnline(Computer c) {
+        String name = Util.fixEmpty(c.getName());
+        if (name == null) {
+            // the built-in node has no node resource
+            return;
+        }
+        Timer.get().submit(() -> {
+            LockableResourcesManager manager = LockableResourcesManager.get();
+            if (manager.getCurrentQueuedContext().isEmpty()) {
+                return;
+            }
+            LockableResource resource = manager.fromName(name);
+            if (resource != null && resource.isNodeResource()) {
+                // the same pass as the periodic check
+                manager.checkTimeouts();
+            }
+        });
     }
 
     // ---------------------------------------------------------------------------

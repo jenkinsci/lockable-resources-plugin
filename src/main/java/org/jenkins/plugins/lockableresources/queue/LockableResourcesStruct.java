@@ -86,6 +86,33 @@ public class LockableResourcesStruct implements Serializable {
         this.keepResource = keepResource;
     }
 
+    /** How {@code lockNode(label: ...)} treats candidates whose node is offline. */
+    @Restricted(NoExternalUse.class)
+    public enum OfflineNodes {
+        /** Free online nodes are picked first; a free offline node is picked only when no online one is left. */
+        PREFER_ONLINE,
+        /** A free offline node is never picked; the request waits until enough nodes are online. */
+        SKIP
+    }
+
+    /**
+     * How candidates that are node resources of an offline node are picked, checked each time the queue is
+     * processed. {@code null} (plain {@code lock}, and requests saved by older versions) ignores the node state.
+     */
+    @CheckForNull
+    private OfflineNodes offlineNodes;
+
+    @CheckForNull
+    @Restricted(NoExternalUse.class)
+    public OfflineNodes getOfflineNodes() {
+        return offlineNodes;
+    }
+
+    @Restricted(NoExternalUse.class)
+    public void setOfflineNodes(@CheckForNull OfflineNodes offlineNodes) {
+        this.offlineNodes = offlineNodes;
+    }
+
     public String requiredVar;
     public String requiredNumber;
     public long queuedAt = 0;
