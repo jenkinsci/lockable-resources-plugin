@@ -11,7 +11,30 @@
     <li><code>note</code></li>
     <li><code>properties</code> (map of property name to value)</li>
     <li><code>disabled</code> (<code>true</code> when the resource is disabled)</li>
+    <li><code>state</code>: <code>FREE</code>, <code>RESERVED</code>, <code>LOCKED</code>, <code>QUEUED</code>
+      or <code>DISABLED</code>, the same value as the <code>state</code> field of <code>api/json</code></li>
   </ul>
+  <p>
+    The state is the first that applies of <code>RESERVED</code>, <code>LOCKED</code>, <code>QUEUED</code>
+    and <code>DISABLED</code>, otherwise <code>FREE</code>, so a locked resource that is also reserved shows
+    <code>RESERVED</code>. Use <code>state != 'FREE'</code> to ask whether a resource is in use, and
+    <code>state == 'FREE'</code> to list the free ones. The state is read when the step runs and can change
+    right after.
+  </p>
+  <p>
+    The step finds resources by label, so the resource must carry a label that the Pipeline knows.
+    Resources without labels, for example the ephemeral ones that <code>lock('printer1')</code> creates,
+    are not returned. To check one resource, or to list only the free ones:
+  </p>
+  <pre>
+def state = findLockableResources(label: 'printer').find { r -&gt; r.name == 'printer1' }?.state
+// state is null when printer1 does not exist or does not have the label 'printer'
+echo "printer1 is in use: ${state != null &amp;&amp; state != 'FREE'}"
+def free = findLockableResources(label: 'printer').findAll { r -&gt; r.state == 'FREE' }*.name</pre>
+  <p>
+    Do not use the state to decide whether a following <code>lock</code> will wait, because another
+    build can take the resource in between. Use <code>lock(..., skipIfLocked: true)</code> for that.
+  </p>
   <p>
     Disabled resources are returned too. Leave them out with
     <code>findAll { r -&gt; !r.disabled }</code> when they shall not be used.

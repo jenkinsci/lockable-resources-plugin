@@ -74,9 +74,11 @@ public class FindLockableResourcesStep extends Step implements Serializable {
     /**
      * Returns one map per local resource matching {@code label} (same label expression syntax as {@code lock}), with
      * the keys {@code name}, {@code labels}, {@code group}, {@code description}, {@code note}, {@code properties}
-     * (a map of property name to value) and {@code disabled} ({@code true} when the resource is disabled). Disabled
+     * (a map of property name to value), {@code disabled} ({@code true} when the resource is disabled) and
+     * {@code state} (the name of {@link LockableResource#getState()}: {@code FREE}, {@code RESERVED}, {@code LOCKED},
+     * {@code QUEUED} or {@code DISABLED}, the same value as the {@code state} field of {@code api/json}). Disabled
      * resources are returned too, so that the caller can decide. When {@code group} is not blank, only resources of
-     * that group are returned.
+     * that group are returned. The state is a snapshot: it can change before a following {@code lock} step runs.
      */
     @NonNull
     static List<Map<String, Object>> find(@NonNull String label, @CheckForNull String group) {
@@ -100,6 +102,8 @@ public class FindLockableResourcesStep extends Step implements Serializable {
             }
             entry.put("properties", properties);
             entry.put("disabled", resource.isDisabled());
+            // A plain string, so that a sandboxed Pipeline can compare it without script approval.
+            entry.put("state", resource.getState().name());
             found.add(entry);
         }
         return found;

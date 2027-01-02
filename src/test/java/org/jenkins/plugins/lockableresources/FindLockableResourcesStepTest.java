@@ -8,10 +8,13 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import net.sf.json.JSONArray;
+import net.sf.json.JSONObject;
 import org.jenkinsci.plugins.scriptsecurity.scripts.ScriptApproval;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
+import org.jenkinsci.plugins.workflow.test.steps.SemaphoreStep;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.Issue;
 import org.jvnet.hudson.test.JenkinsRule;
@@ -50,6 +53,7 @@ class FindLockableResourcesStepTest {
         expected.put("note", "spare");
         expected.put("properties", Map.of());
         expected.put("disabled", false);
+        expected.put("state", "FREE");
         assertEquals(List.of(expected), FindLockableResourcesStep.find("nwcard:2"));
 
         WorkflowRun b1 = run(j, """
@@ -60,7 +64,7 @@ class FindLockableResourcesStepTest {
                 """);
         j.assertBuildStatusSuccess(b1);
         j.assertLogContains("size=1", b1);
-        j.assertLogContains("keys=[name, labels, group, description, note, properties, disabled]", b1);
+        j.assertLogContains("keys=[name, labels, group, description, note, properties, disabled, state]", b1);
         j.assertLogContains("found=resource2|[nwcard:1, nwcard:2]|common|second card|spare", b1);
     }
 
@@ -112,6 +116,99 @@ class FindLockableResourcesStepTest {
         j.assertLogContains("disabled=[resource1=false, resource2=true]", b1);
         j.assertLogContains("usable=[resource1]", b1);
         j.assertLogContains("hasCause=false", b1);
+        assertTrue(
+                ScriptApproval.get().getPendingSignatures().isEmpty(),
+                Arrays.toString(ScriptApproval.get().getPendingSignatures().toArray()));
+    }
+
+    @Test
+    @Issue("207")
+    void returnsStateLikeTheJsonApi(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        for (String name : List.of("free", "locked", "reserved", "queued", "disabled")) {
+            lrm.createResourceWithLabel(name, "pool");
+        }
+        lrm.fromName("reserved").reserve("someone");
+        lrm.fromName("disabled").setDisabledCause("broken");
+
+        WorkflowJob holder = j.jenkins.createProject(WorkflowJob.class, "holder");
+        holder.setDefinition(new CpsFlowDefinition("lock('locked') { semaphore 'hold' }", true));
+        WorkflowRun h = holder.scheduleBuild2(0).waitForStart();
+        SemaphoreStep.waitForStart("hold/1", h);
+        // queue only now: a queued resource counts as free again after 60 seconds, which a slow agent can reach
+        lrm.fromName("queued").setQueued(4711);
+
+        Map<String, Object> states = new LinkedHashMap<>();
+        for (Map<String, Object> r : FindLockableResourcesStep.find("pool")) {
+            states.put((String) r.get("name"), r.get("state"));
+        }
+        assertEquals(
+                Map.of(
+                        "free", "FREE",
+                        "locked", "LOCKED",
+                        "reserved", "RESERVED",
+                        "queued", "QUEUED",
+                        "disabled", "DISABLED"),
+                states);
+
+        // the same value as the state field of api/json
+        JSONArray api = j.getJSON("lockable-resources/api/json").getJSONObject().getJSONArray("resources");
+        assertEquals(5, api.size());
+        for (Object o : api) {
+            JSONObject r = (JSONObject) o;
+            assertEquals(r.getString("state"), states.get(r.getString("name")), r.getString("name"));
+        }
+
+        // a sandboxed Pipeline can read and compare the state without script approval
+        WorkflowRun b1 = run(j, """
+                def found = findLockableResources(label: 'pool')
+                echo "states=${found.collect { r -> r.name + '=' + r.state }}"
+                echo "free=${found.findAll { r -> r.state == 'FREE' }*.name}"
+                echo "lockedIsLocked=${found.find { r -> r.name == 'locked' }.state == 'LOCKED'}"
+                """);
+        j.assertBuildStatusSuccess(b1);
+        j.assertLogContains(
+                "states=[free=FREE, locked=LOCKED, reserved=RESERVED, queued=QUEUED, disabled=DISABLED]", b1);
+        j.assertLogContains("free=[free]", b1);
+        j.assertLogContains("lockedIsLocked=true", b1);
+        assertTrue(
+                ScriptApproval.get().getPendingSignatures().isEmpty(),
+                Arrays.toString(ScriptApproval.get().getPendingSignatures().toArray()));
+
+        // the state follows the resource: FREE again once the holder has released it
+        SemaphoreStep.success("hold/1", null);
+        j.assertBuildStatusSuccess(j.waitForCompletion(h));
+        assertEquals(
+                "FREE",
+                FindLockableResourcesStep.find("pool").stream()
+                        .filter(r -> "locked".equals(r.get("name")))
+                        .findFirst()
+                        .orElseThrow()
+                        .get("state"));
+    }
+
+    @Test
+    @Issue("207")
+    void readmeStateSnippetRunsInSandboxWithoutApproval(JenkinsRule j) throws Exception {
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        lrm.createResourceWithLabel("printer1", "printer");
+        lrm.createResourceWithLabel("printer2", "printer");
+        lrm.fromName("printer1").reserve("someone");
+
+        // the README example, then a lookup of a resource that does not exist
+        WorkflowRun b1 = run(j, """
+                def state = findLockableResources(label: 'printer').find { r -> r.name == 'printer1' }?.state
+                // state is null when printer1 does not exist or does not have the label 'printer'
+                echo "printer1 is in use: ${state != null && state != 'FREE'}"
+                def free = findLockableResources(label: 'printer').findAll { r -> r.state == 'FREE' }*.name
+                echo "free=${free}"
+                def missing = findLockableResources(label: 'printer').find { r -> r.name == 'printer9' }?.state
+                echo "missing=${missing}"
+                """);
+        j.assertBuildStatusSuccess(b1);
+        j.assertLogContains("printer1 is in use: true", b1);
+        j.assertLogContains("free=[printer2]", b1);
+        j.assertLogContains("missing=null", b1);
         assertTrue(
                 ScriptApproval.get().getPendingSignatures().isEmpty(),
                 Arrays.toString(ScriptApproval.get().getPendingSignatures().toArray()));
