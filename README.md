@@ -1007,6 +1007,28 @@ All mutating permissions default to `ADMINISTER`, preserving existing behavior. 
 
 ----
 
+## Upgrading scripts from versions before 1309
+
+Release [1309.ve21874387edf](https://github.com/jenkinsci/lockable-resources-plugin/releases/tag/1309.ve21874387edf) removed some deprecated `LockableResourcesManager` methods that trusted Groovy scripts (Script Console, global shared libraries) used to call. See [#712](https://github.com/jenkinsci/lockable-resources-plugin/issues/712).
+
+Old call | Use now
+---------|--------
+`lrm.unlock(resources, build)` | `lrm.unlockResources(resources, build)`
+`lrm.unlock(resources, build, inversePrecedence)` | `lrm.unlockResources(resources, build)`
+`lrm.unlockNames(names, build, inversePrecedence)` | `lrm.unlockNames(names, build)`
+`lrm.getResourcesFromBuild(build)` | `lrm.getReadOnlyResources().findAll { it.build == build }`
+
+Pass `null` as the build to unlock each resource from whatever build holds it, as the old `unlock(resources, null)` did:
+
+```groovy
+def lrm = org.jenkins.plugins.lockableresources.LockableResourcesManager.get()
+lrm.unlockResources([lrm.fromName('testSUT-1')], null)
+```
+
+`lrm.unlockResources(resources)` without a build does the same. To free every resource that one build holds, call `lrm.unlockBuild(build)`.
+
+----
+
 ## Upgrading from 1102.vde5663d777cf
 
 Due an [issue](https://github.com/jenkinsci/lockable-resources-plugin/issues/434) **is not possible anymore to read resource-labels** from the config file org.jenkins.plugins.lockableresources.LockableResourcesManager.xml, **which is generated in the release** [1102.vde5663d777cf](https://github.com/jenkinsci/lockable-resources-plugin/releases/tag/1102.vde5663d777cf)
