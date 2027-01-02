@@ -906,6 +906,73 @@ public class LockStepExecution extends AbstractStepExecutionImpl implements Remo
     public void onResume() {
         if (remoteSession != null) {
             remoteSession.onResume(this);
+            return;
+        }
+        restoreHoldAfterRestart();
+    }
+
+    /**
+     * Records again, after a restart, the hold of this lock block when its body was already running. The resources
+     * are saved with a short delay (see {@link LockableResourcesManager#save()}), while the build is saved as soon
+     * as its body starts. When Jenkins stops without a clean shutdown in between, an ephemeral resource created by
+     * this lock is missing after the restart, or the resource does not list this block as a holder. Only resources
+     * requested by name are handled, because only those are created by the lock step. A block that still waits for
+     * its resources is left alone. See {@link LockableResourcesManager#restoreHold}.
+     */
+    private void restoreHoldAfterRestart() {
+        if (!requestsResources()) {
+            return;
+        }
+        LockableResourcesManager lrm = LockableResourcesManager.get();
+        try {
+            StepContext context = getContext();
+            Run<?, ?> run = context.get(Run.class);
+            FlowNode node = context.get(FlowNode.class);
+            if (run == null || node == null || PauseAction.isPaused(node) || lrm.isQueuedContext(context)) {
+                // the body has not started yet, so this block holds nothing
+                return;
+            }
+            LinkedHashMap<String, LockMode> requested = new LinkedHashMap<>();
+            for (LockStepResource resource : step.getResources()) {
+                List<String> names = new ArrayList<>();
+                if (resource.candidates != null) {
+                    if (resource.quantity > 0) {
+                        // picked from existing resources, never created by the lock step
+                        continue;
+                    }
+                    names.addAll(resource.candidates);
+                } else if (resource.resource != null) {
+                    names.add(resource.resource);
+                }
+                for (String name : names) {
+                    requested.putIfAbsent(name, LockMode.parse(resource.getAccess()));
+                }
+            }
+            if (requested.isEmpty()) {
+                return;
+            }
+            PrintStream logger = context.get(TaskListener.class).getLogger();
+            List<String> restored = lrm.restoreHold(
+                    requested,
+                    run,
+                    step.reason,
+                    step.shareId,
+                    shareHolderEntry(run, context),
+                    step.keepResource,
+                    logger);
+            if (!restored.isEmpty()) {
+                LockableResourcesManager.printLogs(
+                        "Resources " + formatResourceNames(restored)
+                                + " did not list this lock block after the restart. Recorded its hold again.",
+                        Level.INFO,
+                        LOGGER,
+                        logger);
+            }
+        } catch (IOException e) {
+            LOGGER.log(Level.WARNING, "Could not record the hold of " + step + " again after a restart", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOGGER.log(Level.WARNING, "Could not record the hold of " + step + " again after a restart", e);
         }
     }
 }

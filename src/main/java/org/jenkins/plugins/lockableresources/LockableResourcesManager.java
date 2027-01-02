@@ -2411,6 +2411,117 @@ public class LockableResourcesManager extends GlobalConfiguration {
     }
 
     /**
+     * Records again, after a restart, the hold of a lock block whose body was already running. The resources are
+     * saved with a short delay (see {@link #save()}), so after an unclean stop the loaded resources may not know the
+     * hold. A missing resource is created again (when ephemeral resources are allowed) and locked for the block.
+     * An existing resource that is held in a way the block could join (another READ block, or a hold of the same
+     * build or of the same share id that the block may join) gets the block's holder entry back. A resource held by
+     * another build in another way is left alone and a warning is written to {@code logger}. A hold of this build
+     * recorded without holder entries (by versions before 1609) is kept as it is. A resource that exists and is free
+     * is left alone too, because a person may have unlocked it. The queue is not processed here, so no
+     * waiting request can take a resource before the block has it again.
+     *
+     * @param resources the names the block asked for, with the access mode of each
+     * @return the names of the resources whose hold was recorded again
+     */
+    @NonNull
+    @Restricted(NoExternalUse.class)
+    public List<String> restoreHold(
+            @NonNull Map<String, LockMode> resources,
+            @NonNull Run<?, ?> build,
+            @CheckForNull String reason,
+            @CheckForNull String shareId,
+            @NonNull String shareHolderEntry,
+            boolean keepResource,
+            @CheckForNull PrintStream logger) {
+        List<String> restored = new ArrayList<>();
+        synchronized (syncResources) {
+            String buildId = build.getExternalizableId();
+            Map<String, LockMode> toCreate = new LinkedHashMap<>();
+            List<LockableResource> joined = new ArrayList<>();
+            for (Map.Entry<String, LockMode> requested : resources.entrySet()) {
+                String name = Util.fixEmptyAndTrim(requested.getKey());
+                if (name == null) {
+                    continue;
+                }
+                LockMode mode = LockMode.defaultIfNull(requested.getValue());
+                LockableResource r = fromName(name);
+                if (r == null) {
+                    if (allowEphemeralResources) {
+                        toCreate.put(name, mode);
+                    }
+                    continue;
+                }
+                if ((!r.isLocked() && !r.isReserved()) || r.hasShareHolder(shareHolderEntry)) {
+                    continue;
+                }
+                if (!r.hasShareHolders() && build.equals(r.getBuild())) {
+                    // a hold recorded by a version without holder entries (before 1609): still this build's hold
+                    continue;
+                }
+                if (mode == LockMode.READ) {
+                    if (r.isReadLocked() && r.getRemoteLockedBy() == null && !r.isReleaseDelayed()) {
+                        r.acquireRead(build, shareHolderEntry);
+                        joined.add(r);
+                        continue;
+                    }
+                } else if (shareId != null) {
+                    if (isJoinable(r, ancestryOf(build), buildId, shareId)) {
+                        r.addShareHolder(shareHolderEntry);
+                        joined.add(r);
+                        continue;
+                    }
+                } else if (isSharedLocalHold(r) && r.getShareHolderBuilds().equals(List.of(buildId))) {
+                    // A plain block of this build is the outer block of the nested blocks that hold the
+                    // resource (a plain block cannot join a share), so the hold is a plain one again.
+                    List<String> entries = r.getShareHolders();
+                    r.startShare(build, null, shareHolderEntry);
+                    for (String entry : entries) {
+                        r.addShareHolder(entry);
+                    }
+                    joined.add(r);
+                    continue;
+                }
+                printLogs(
+                        "After the restart " + r.getLockCause() + ", although this lock block already held it.",
+                        Level.WARNING,
+                        LOGGER,
+                        logger);
+            }
+            if (!joined.isEmpty()) {
+                LockedResourcesBuildAction action = LockedResourcesBuildAction.findAndInitAction(build);
+                List<String> inUse = action.getReadOnlyResourcesInUse();
+                List<String> toAdd = new ArrayList<>();
+                for (LockableResource r : joined) {
+                    restored.add(r.getName());
+                    if (!inUse.contains(r.getName())) {
+                        toAdd.add(r.getName());
+                    }
+                }
+                action.addUsedResources(toAdd);
+                save();
+            }
+            if (!toCreate.isEmpty()) {
+                List<LockableResource> created =
+                        createMissingResources(new ArrayList<>(toCreate.keySet()), keepResource);
+                LinkedHashMap<LockableResource, LockMode> withAccess = new LinkedHashMap<>();
+                for (LockableResource r : created) {
+                    withAccess.put(r, toCreate.get(r.getName()));
+                }
+                if (lock(withAccess, build, reason, shareId, shareHolderEntry)) {
+                    restored.addAll(getResourcesNames(created));
+                } else {
+                    // defensive: new resources are free; leave none behind that no block holds
+                    this.resources.removeAll(created);
+                    cachedCandidates.invalidateAll();
+                    LOGGER.warning("Could not lock the re-created resources " + created + " for " + build);
+                }
+            }
+        }
+        return restored;
+    }
+
+    /**
      * Acquires the named resources for one {@code lock(shareId: ...)} block if it can be granted now:
      * free resources are started under the share id, held ones are joined. Returns the resources in
      * request order, or {@code null} when the block has to wait; the reason is then written to
